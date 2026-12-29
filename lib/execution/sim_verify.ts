@@ -699,6 +699,43 @@ export function fillCountersink(
   }
 }
 
+/** Fill a flown spot drill cone into F
+ * (v428spotdrill): for every column in the spot disc
+ * (r <= spot radius about the hole axis), F = min(F,
+ * cone surface tipZ + r/tan(half)) capped at the
+ * opening plane. Spot dia <= hole dia, so the cone
+ * is a subset of the hole cylinder the drill fill
+ * already declares — this fill never excuses material
+ * outside the modeled hole, and a deeper/wider spot
+ * plunge still reads as gouge. Derived from the
+ * validated record, never the moves. */
+export function fillSpotDrill(
+  grid: DexelGrid, F: Float32Array, cx: number, cy: number,
+  spotDiaMm: number, spotDepthMm: number, angleDeg: number,
+  zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  const spotR = spotDiaMm / 2;
+  const tanHalf = Math.tan((angleDeg / 2) * (Math.PI / 180));
+  if (!(tanHalf > 0) || !(spotR > 0)) return;
+  const tipZ = zTopMm - spotDepthMm;
+  const [i0, i1] = colsInSpan(grid, cx - spotR, cx + spotR);
+  const [j0, j1] = rowsInSpan(grid, cy - spotR, cy + spotR);
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      if (i < 0 || i >= nx) continue;
+      const x = x0 + (i + 0.5) * pitch;
+      const r = Math.hypot(x - cx, y - cy);
+      if (r > spotR) continue;
+      const fl = Math.min(zTopMm, tipZ + r / tanHalf);
+      const idx = row + i;
+      if (fl < F[idx]) F[idx] = fl;
+    }
+  }
+}
+
 /** Fill a flown thread milling groove into F
  * (v428threadmilling): the declared helical groove
  * envelope is the disc to the major radius floored at
@@ -2483,6 +2520,94 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             if (!res.probes) res.note = "no probe point fits (chamfer band too narrow for the probe lattice)";
+            }
+          }
+        } else if (op === "spotdrill") {
+          // Flown spot drill (v428spotdrill): hostile
+          // record / wrong tool / spot moves or sequence
+          // not matching the record fail by name; the
+          // cone declaration is a subset of the hole
+          // cylinder (fillSpotDrill, from the validated
+          // record — never the moves).
+          const rec = jl.spotdrill;
+          if (jl.spotdrill_hostile || !rec) {
+            fail("spotdrill_record_missing",
+              `spotdrill layer ${jl.layer}: ${jl.spotdrill_hostile ?? "no usable est.spotdrill record"} — refusing to declare a guessed spot; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || tool.kind !== "v-bit" ||
+                Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05 ||
+                typeof tool.angleDeg !== "number" ||
+                Math.abs(tool.angleDeg - rec.angle_deg) > 0.05) {
+              fail("spotdrill_tool_mismatch",
+                `layer ${jl.layer} spotdrill record names a spot drill dia ${rec.tool_dia_mm} mm angle ${rec.angle_deg} deg but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm angle ${tool.angleDeg ?? "none"}` : "no matching spot drill"} — the verifier checks the recorded spot drill, never a substituted endmill/V-bit`);
+            } else {
+              const zTop = entry!.z_top_mm;
+              const tanHalf = Math.tan((rec.angle_deg / 2) * (Math.PI / 180));
+              const ops = tp.operations ?? [];
+              const spotIdx = ops.indexOf(entry as never);
+              for (const [cx, cy] of rec.centres_mm) {
+                fillSpotDrill(
+                  grid, F, cx, cy,
+                  rec.spot_dia_mm, rec.spot_depth_mm, rec.angle_deg, zTop,
+                );
+                const feeds = entry!.moves.filter((m) => {
+                  const e = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  return m.t === "feed" &&
+                    Math.abs(e.x - cx) < 0.05 && Math.abs(e.y - cy) < 0.05;
+                });
+                const tipZ = zTop - rec.spot_depth_mm;
+                const feedZ = feeds.map((m) =>
+                  ((m as { end?: { z: number } }).end ??
+                    (m as unknown as { z: number })).z);
+                if (feeds.length !== 1 || Math.abs(feedZ[0]! - tipZ) > 0.05) {
+                  fail("spotdrill_moves_mismatch",
+                    `layer ${jl.layer} spot plunges at (${cx},${cy}) are ${JSON.stringify(feedZ)} but the record measured one plunge to tip Z ${tipZ} (spot depth ${rec.spot_depth_mm} mm below the opening) — re-plan from the STEP`);
+                }
+                // Sequence: a drill/bore feed at this
+                // centre must follow the spot, and none
+                // may precede it.
+                const drillIdxs = ops
+                  .map((o, i) => ({ o, i }))
+                  .filter(({ o }) =>
+                    (o.operation === "drill" || o.operation === "bore") &&
+                    o.moves.some((m) => {
+                      const e = (m as { end?: { x: number; y: number } }).end ??
+                        (m as unknown as { x: number; y: number });
+                      // Drill feeds on centre; a bore helix
+                      // orbits inside the hole disc.
+                      return (m.t === "feed" || m.t === "arc") &&
+                        Math.hypot(e.x - cx, e.y - cy) <=
+                          rec.hole_dia_mm / 2 + 0.05;
+                    }))
+                  .map(({ i }) => i);
+                if (!drillIdxs.length ||
+                    Math.min(...drillIdxs) < spotIdx) {
+                  fail("spotdrill_sequence",
+                    `layer ${jl.layer} spot at (${cx},${cy}) does not precede its drill (spot operation ${spotIdx}, drill operations ${JSON.stringify(drillIdxs)}) — the spot must fly before the drill it locates`);
+                }
+                const rMid = rec.spot_dia_mm / 4;
+                const expFloor = Math.min(
+                  zTop, tipZ + rMid / tanHalf);
+                for (let k = 0; k < 4; k++) {
+                  const a = (k * Math.PI) / 2;
+                  const p = {
+                    x: cx + rMid * Math.cos(a),
+                    y: cy + rMid * Math.sin(a),
+                  };
+                  const h = heightAt(grid, p.x, p.y);
+                  res.probes++;
+                  if (h > expFloor + tol) {
+                    res.failed++;
+                    if (h - expFloor > res.worst_mm) {
+                      res.worst_mm = h - expFloor;
+                    }
+                  }
+                }
+              }
+              res.note = `spotdrill: hole dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, spot dia ${rec.spot_dia_mm} depth ${rec.spot_depth_mm} angle ${rec.angle_deg} ratio ${rec.spot_ratio.toFixed(2)}, recorded spot drill declared from the validated record, spot before drill`;
             }
           }
         } else if (op === "countersink") {

@@ -5062,6 +5062,28 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               f.centre_mm[1] >= y.feature.footprint_mm[1] &&
               f.centre_mm[1] <= y.feature.footprint_mm[3]),
       );
+      const spotLayerName = f.spotdrill
+        ? x.layerName.replace("_DRILL_", "_SPOTDRILL_")
+        : undefined;
+      if (f.spotdrill && spotLayerName) {
+        // Spot drill (v428spotdrill): the side-B spot
+        // layer flies before its side-B drill; the
+        // pocket dependency rides the spot, the drill
+        // depends on the spot.
+        newLayers.push({
+          layer: spotLayerName,
+          part: x.part,
+          operation: "spotdrill",
+          start_depth: r3(f.spotdrill.start_depth_mm),
+          cut_depth: r3(f.spotdrill.spot_depth_mm),
+          segment_count: 1,
+          centres: f.centre_mm ? [f.centre_mm] : [],
+          diameter: f.spotdrill.spot_dia_mm,
+          ...(parent ? { depends_on: parent.layerName } : {}),
+          est: { depth_mm: r3(f.spotdrill.spot_depth_mm), spotdrill: f.spotdrill },
+          side: "bottom",
+        });
+      }
       newLayers.push({
         layer: x.layerName,
         part: x.part,
@@ -5071,7 +5093,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         segment_count: 1,
         centres: f.centre_mm ? [f.centre_mm] : [],
         diameter: f.dia_mm,
-        ...(parent ? { depends_on: parent.layerName } : {}),
+        ...(spotLayerName
+          ? { depends_on: spotLayerName }
+          : parent ? { depends_on: parent.layerName } : {}),
         est: {
           depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm,
           ...(f.peckdrill ? { peckdrill: f.peckdrill } : {}),
@@ -5484,6 +5508,55 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           picked = { tool, kind: "drill" };
         }
         if (!picked) continue;
+        if (f.spotdrill) {
+          // Spot drill (v428spotdrill): recorded spot
+          // drill only — add it to the plan if absent
+          // (clone rates from the smallest plan tool,
+          // like the peck drill path); never an
+          // endmill/V-bit. Added before the drill so
+          // tool grouping keeps spot ahead of drill.
+          const rec = f.spotdrill;
+          const angle = Number.isInteger(rec.angle_deg)
+            ? String(rec.angle_deg)
+            : fmt(rec.angle_deg);
+          const spotId = `SD${angle}-${fmt(rec.tool_dia_mm)}`;
+          let spotTool = plan.tools.find((t) => t.id === spotId);
+          if (!spotTool) {
+            const base = [...plan.tools]
+              .sort((a, b) => a.dia_mm - b.dia_mm)[0];
+            if (!base) continue;
+            spotTool = {
+              ...base,
+              id: spotId,
+              kind: "spot-drill" as const,
+              dia_mm: rec.tool_dia_mm,
+              angle_deg: rec.angle_deg,
+              name: `Spot Drill ${angle} deg ${fmt(rec.tool_dia_mm)} mm`,
+              stepover_mm: 0,
+            };
+            delete (spotTool as { peck?: boolean }).peck;
+            plan.tools.push(spotTool);
+          }
+          added.push({
+            layer: x.layerName.replace("_DRILL_", "_SPOTDRILL_"),
+            operation: "spotdrill",
+            kind: "spot-drill",
+            tool_id: spotTool.id,
+            seconds: r1(
+              (rec.start_depth_mm + rec.spot_depth_mm) /
+                Math.max(spotTool.plunge_mm_s, 0.1) + 1),
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `spotdrill side-B spot before drill: spot dia ` +
+              `${rec.spot_dia_mm} mm depth ${rec.spot_depth_mm} mm ` +
+              `angle ${rec.angle_deg} deg, spot/hole ratio ` +
+              `${rec.spot_ratio.toFixed(2)}, recorded spot drill; ` +
+              `side-B bottom hole in the flipped frame`,
+            side: "B",
+          });
+        }
         added.push({
           layer: x.layerName,
           operation: "drill",

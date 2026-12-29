@@ -708,6 +708,28 @@ export interface PeckdrillFlyConfig {
   retract_mm?: number;
 }
 
+/** Spot/center drill before drilling (v428spotdrill):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (holes drill directly, entry
+ * unprepared). fly=true asks the classifier to measure
+ * each eligible hole (dia 2..12) and fly a spot cone
+ * before its drill with a recorded spot/center drill:
+ * name it here (dia_mm + angle_deg together) or record
+ * a spot-drill SD<angle>-<dia> in the tool crib.
+ * Optional spot_dia_mm records the spot diameter at
+ * the opening (absent, min(hole dia, tool dia)); it
+ * must sit at spot/hole ratio 0.4..1 and within the
+ * tool's reach. Tool data is NEVER invented and an
+ * endmill/V-bit is never substituted; no matching
+ * spot drill names spotdrill_not_flown and the plain
+ * drill stands. */
+export interface SpotdrillFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  angle_deg?: number;
+  spot_dia_mm?: number;
+}
+
 /** Helical bore interpolation fly (v428helicalbore):
  * opt-in only — absent/false = prior classification
  * byte-identical (generic bore helices at tool
@@ -1663,6 +1685,12 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies deep
    * holes with a config/crib drill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Spot drill fly opt-in (v428spotdrill):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} spots each eligible
+   * hole before its drill with a config/crib spot
+   * drill. */
+  spotdrill?: SpotdrillFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2081,6 +2109,9 @@ export interface RunConfig {
   /** Measured peck drill fly opt-in (v428peckdrill),
    * same shape as Preferences.peckdrill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Spot drill fly opt-in (v428spotdrill), same
+   * shape as Preferences.spotdrill. */
+  spotdrill?: SpotdrillFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore),
    * same shape as Preferences.helicalbore. */
   helicalbore?: HelicalboreFlyConfig | false;
@@ -2365,6 +2396,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   peckdrill_fly?: PeckdrillFlyConfig;
+  /** Spot drill fly (v428spotdrill): present only
+   * when config/preferences opt in with fly=true —
+   * absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  spotdrill_fly?: SpotdrillFlyConfig;
   /** Helical bore fly (v428helicalbore): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

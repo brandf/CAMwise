@@ -149,7 +149,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "spot-drill" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -2460,6 +2460,16 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
     case "v-bit": {
       if (typeof tool.angle_deg !== "number") {
         throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a V-bit with no angle_deg recorded`);
+      }
+      return makeVBit(tool.angle_deg, dia);
+    }
+    case "spot-drill": {
+      // Spot/center drill (v428spotdrill): the cutting
+      // envelope is the recorded included-angle cone —
+      // same cone geometry as a V-bit, distinct kind so
+      // a V-bit is never silently substituted.
+      if (typeof tool.angle_deg !== "number") {
+        throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a spot drill with no angle_deg recorded`);
       }
       return makeVBit(tool.angle_deg, dia);
     }

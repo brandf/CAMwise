@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -1890,6 +1890,53 @@ export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
     peck: true,
     ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
     holder: holderFor(st, d, diaMm),
+  };
+}
+
+/** A spot/center-drill plan tool, from the layer's
+ * est record (v428spotdrill): id SD<angle>-<dia>
+ * mirroring the crib form; angle rides the plan tool
+ * so the generator/sim cone is exactly the recorded
+ * tool. The kind stays spot-drill — an endmill/V-bit
+ * is never silently substituted. Rates mirror
+ * makeDrill (plunge is the rate). */
+export function makeSpotDrillPlanTool(
+  rec: { tool_dia_mm: number; angle_deg: number },
+  st: ToolplanSettings,
+): PlanTool {
+  const angle = Number.isInteger(rec.angle_deg)
+    ? String(rec.angle_deg)
+    : pyFormatFixed(rec.angle_deg, 2);
+  const id = `SD${angle}-${pyFormatFixed(rec.tool_dia_mm, 2)}`;
+  const d = toolDefaultsFor(st, [id]);
+  const sources: DefaultsSourceMap = {};
+  let plunge = d.plunge_mm_s ?? d.feed_mm_s ?? st.plunge_mm_s;
+  const plungeSource = d.sources.plunge_mm_s ?? d.sources.feed_mm_s
+    ?? (st.plunge_mm_s !== null ? "config" as ToolDefaultsSource : undefined);
+  if (plunge === null || plunge === undefined) {
+    plunge = Math.min(10.0, Math.max(4.0, 1.5 * rec.tool_dia_mm));
+  } else if (plungeSource) {
+    sources.feed_mm_s = plungeSource;
+    sources.plunge_mm_s = plungeSource;
+  }
+  const spindle = d.spindle_rpm ?? st.spindle_rpm;
+  if (d.sources.spindle_rpm) sources.spindle_rpm = d.sources.spindle_rpm;
+  const stepdown = Math.min(d.stepdown_mm ?? st.stepdown_mm, 0.5 * rec.tool_dia_mm);
+  if (d.sources.stepdown_mm) sources.stepdown_mm = d.sources.stepdown_mm;
+  return {
+    id,
+    kind: "spot-drill",
+    dia_mm: pyRound(rec.tool_dia_mm, 4),
+    angle_deg: rec.angle_deg,
+    name: `Spot Drill ${angle} deg ${pyFormatFixed(rec.tool_dia_mm, 2)} mm`,
+    feed_mm_s: pyRound(plunge, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(spindle),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: 0.0,
+    tool_number: 0,
+    ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
+    holder: holderFor(st, d, rec.tool_dia_mm),
   };
 }
 
@@ -22831,7 +22878,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, flowline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, spotdrill: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, flowline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22841,7 +22888,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "spot-drill" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -29393,6 +29440,39 @@ export function planTools(
     }
   }
 
+  // Spot drill layers (v428spotdrill): the measured
+  // hole + recorded spot drill are part of the design
+  // — a spotdrill layer naming a hostile record is
+  // unplannable, refused by name, never flown with an
+  // endmill/V-bit instead (generator/sim throw same).
+  for (const L of layers) {
+    if (L.operation !== "spotdrill") continue;
+    const checked = validateSpotDrillRecord(L.est.spotdrill);
+    if ("error" in checked) {
+      return { plans: [], error: `spotdrill layer ${L.layer} names no usable spotdrill record (${checked.error}) — the measured hole and recorded spot drill are part of the design` };
+    }
+    if (Math.abs((L.diameter ?? 0) - checked.record.spot_dia_mm) > 0.05 ||
+        Math.abs((L.cut_depth ?? 0) - checked.record.spot_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0) - checked.record.start_depth_mm) > 0.05) {
+      return { plans: [], error: `spotdrill layer ${L.layer} dia/start/cut ${L.diameter}/${L.start_depth}/${L.cut_depth} do not match the record spot dia/start/depth ${checked.record.spot_dia_mm}/${checked.record.start_depth_mm}/${checked.record.spot_depth_mm} — re-plan from the STEP` };
+    }
+    // The spot locates a specific drill: a drill layer
+    // at the record centres must carry the record hole
+    // dia/depth/start, or the record is hostile/stale.
+    const rec = checked.record;
+    const drill = layers.find((q) =>
+      q.operation === "drill" &&
+      Math.abs((q.diameter ?? 0) - rec.hole_dia_mm) <= 0.05 &&
+      Math.abs((q.cut_depth ?? 0) - rec.hole_depth_mm) <= 0.05 &&
+      Math.abs((q.start_depth ?? 0) - rec.start_depth_mm) <= 0.05 &&
+      (q.centres ?? []).some(([x, y]) =>
+        rec.centres_mm.some(([cx, cy]) =>
+          Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05)));
+    if (!drill) {
+      return { plans: [], error: `spotdrill layer ${L.layer} record hole dia/depth/start ${rec.hole_dia_mm}/${rec.hole_depth_mm}/${rec.start_depth_mm} at ${JSON.stringify(rec.centres_mm)} matches no drill layer — the spot locates no measured drill; re-plan from the STEP` };
+    }
+  }
+
   // Helical bore layers (v428helicalbore): the
   // measured bore + recorded endmill/pitch are part
   // of the design — a drill layer naming a hostile
@@ -30271,7 +30351,19 @@ export function planTools(
           _L: L,
         });
 
-        if (op === "drill") {
+        if (op === "spotdrill") {
+          // Spot drill (v428spotdrill): the recorded
+          // spot/center drill spots each hole before
+          // its drill in every plan — never an
+          // endmill/V-bit, never another tool.
+          const rec = L.est.spotdrill!;
+          const tool = makeSpotDrillPlanTool(rec, st);
+          const plunge = Math.max(tool.plunge_mm_s, 0.1);
+          const n = Math.max(1, rec.centres_mm.length);
+          assigned.push(entry(tool, "spot-drill",
+            `spotdrill spot before drill: spot dia ${rec.spot_dia_mm} mm depth ${rec.spot_depth_mm} mm angle ${rec.angle_deg} deg, spot/hole ratio ${rec.spot_ratio.toFixed(2)} for hole dia ${rec.hole_dia_mm} mm, recorded spot drill dia ${rec.tool_dia_mm} mm`,
+            n * ((rec.start_depth_mm + rec.spot_depth_mm) / plunge + 1)));
+        } else if (op === "drill") {
           const dia = e.hole_dia_mm ?? L.diameter ?? 0;
           if (L.est.helicalbore !== undefined) {
             // Helical bore (v428helicalbore): recorded

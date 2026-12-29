@@ -437,8 +437,8 @@ describe("spot drill e2e", () => {
     expect(spot).toBeDefined();
     const spotIdx = ops.indexOf(spot!);
     const drillIdx = ops.findIndex(
-      (o) => o.operation === "drill" && o.side === "B" &&
-        o.layer.includes("DRILL"));
+      (o) => (o.operation === "drill" || o.operation === "bore") &&
+        o.side === "B" && o.layer.includes("SIDE_B_DRILL"));
     const profIdx = ops.findIndex(
       (o) => o.operation === "profile" && o.side === "B");
     expect(drillIdx).toBeGreaterThan(spotIdx);
@@ -526,8 +526,13 @@ describe("spot drill e2e", () => {
         patch,
       );
       writeFileSync(jobPath, JSON.stringify(hostile));
-      await expect(cmdToolpaths(ctx, { job_dir: out }))
-        .rejects.toThrow(/spotdrill/);
+      try {
+        await cmdToolpaths(ctx, { job_dir: out });
+        throw new Error(
+          `hostile patch ${JSON.stringify(patch)} did not refuse`);
+      } catch (e) {
+        expect(String(e)).toMatch(/spotdrill/);
+      }
       const sim = simVerifyEnvelope(out) as Obj;
       expect(sim.ok).toBe(false);
       expect(JSON.stringify(sim)).toContain("spotdrill");

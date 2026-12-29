@@ -31,6 +31,7 @@ export * from "./pencil_trace.ts";
 export * from "./waterline.ts";
 export * from "./flowline.ts";
 export * from "./peck_drill.ts";
+export * from "./spot_drill.ts";
 export * from "./helical_bore.ts";
 export * from "./trochoidal_slot.ts";
 export * from "./ramp_entry.ts";
