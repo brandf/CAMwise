@@ -293,6 +293,39 @@ const TRACKED: Record<string, number> = {
   "lib/pipeline/tonguegroove_corner.test.ts": 1,
   "lib/pipeline/tonguegroove_edge.test.ts": 1,
   "lib/pipeline/tslot_groove.test.ts": 1,
+  // v428kernelcensus3 (Dec 28 full-pass I1, base
+  // ce21364b): the brief's 7 (biscuit_slot, bridle_corner,
+  // dado_groove, mortise_edge, rabbet_corner, rabbet_edge,
+  // tenon_edge) + 18 landed since that pass, all verified
+  // tracked teardown per the header measurement — 24 from
+  // birth at the shared classify helper's
+  // classifyStep(kernel, ...), common_line wired by this
+  // slice at its shared runJob helper's cmdPlan.
+  "lib/pipeline/biscuit_slot.test.ts": 1,
+  "lib/pipeline/bridle_corner.test.ts": 1,
+  "lib/pipeline/cam_lock.test.ts": 1,
+  "lib/pipeline/common_line.test.ts": 1,
+  "lib/pipeline/dado_groove.test.ts": 1,
+  "lib/pipeline/flowline.test.ts": 1,
+  "lib/pipeline/fold_vgroove.test.ts": 1,
+  "lib/pipeline/helical_bore.test.ts": 1,
+  "lib/pipeline/hinge_cup.test.ts": 1,
+  "lib/pipeline/kerf_bend.test.ts": 1,
+  "lib/pipeline/lead_in_out.test.ts": 1,
+  "lib/pipeline/mortise_edge.test.ts": 1,
+  "lib/pipeline/orring_groove.test.ts": 1,
+  "lib/pipeline/peck_drill.test.ts": 1,
+  "lib/pipeline/pencil_trace.test.ts": 1,
+  "lib/pipeline/pocket_screw.test.ts": 1,
+  "lib/pipeline/rabbet_corner.test.ts": 1,
+  "lib/pipeline/rabbet_edge.test.ts": 1,
+  "lib/pipeline/ramp_entry.test.ts": 1,
+  "lib/pipeline/shelf_pin.test.ts": 1,
+  "lib/pipeline/spiral_finish.test.ts": 1,
+  "lib/pipeline/tenon_edge.test.ts": 1,
+  "lib/pipeline/trochoidal_slot.test.ts": 1,
+  "lib/pipeline/vent_slot.test.ts": 1,
+  "lib/pipeline/waterline.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the

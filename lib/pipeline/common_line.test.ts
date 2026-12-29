@@ -145,11 +145,13 @@ async function runJob(
     partsPath = join(root, `${name}-parts.json`);
     writeFileSync(partsPath, JSON.stringify(opts.parts));
   }
-  await cmdPlan(ctx, {
-    step: steps.get(stepName)!, out, mode: "full",
-    material: opts.material ?? "340x160x12",
-    ...(partsPath ? { parts: partsPath } : {}),
-  } as never);
+  await teardown.track(
+    cmdPlan(ctx, {
+      step: steps.get(stepName)!, out, mode: "full",
+      material: opts.material ?? "340x160x12",
+      ...(partsPath ? { parts: partsPath } : {}),
+    } as never),
+  );
   const job = JSON.parse(readFileSync(join(out, "job.json"), "utf-8")) as Obj;
   return { out, ctx, job };
 }
