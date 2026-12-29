@@ -1092,7 +1092,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         }
         const base =
           f.type === "pocket"
-            ? `${part.name}__SIDE_B_POCKET_D${fmt(f.depth_mm)}`
+            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : "POCKET"}_D${fmt(f.depth_mm)}`
             : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
@@ -4966,6 +4966,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           depth_mm: r3(f.depth_mm),
           bbox_mm: f.footprint_mm,
           loop_count: v ? 1 + v.outline.inners.length : 1,
+          ...(f.trochoidalslot ? { trochoidalslot: f.trochoidalslot } : {}),
         },
         side: "bottom",
         footprint_mm: f.footprint_mm,
@@ -5052,6 +5053,56 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           // never size past it, whatever the disc says.
           f.min_width_mm ?? Infinity,
         );
+        // Trochoidal slot (v428trochoidalslot): the
+        // recorded endmill flies the measured loops
+        // side-B — never generic pocket/cavity split
+        // or another tool substituted.
+        if (f.trochoidalslot) {
+          const rec = f.trochoidalslot;
+          let tool = plan.tools.find((t) =>
+            t.kind === "endmill" &&
+            Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((t) => t.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              name: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          const loopMm = rec.level_count * (
+            rec.loop_count * 2 * Math.PI * rec.loop_radius_mm +
+            2 * (rec.slot_length_mm + rec.slot_width_mm));
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: Math.round(
+              loopMm / Math.max(tool.feed_mm_s, 0.1) * 10) / 10,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `trochoidalslot side-B trochoidal slot milling in the ` +
+              `flipped frame, depth ${fmt(f.depth_mm)} from the former ` +
+              `bottom face — ${rec.loop_count} loops at pitch ` +
+              `${rec.actual_pitch_mm} mm, radial engagement ` +
+              `${rec.engagement_pct.toFixed(1)}% of tool dia vs ` +
+              `full-width slot 100%, recorded endmill dia ` +
+              `${rec.tool_dia_mm} mm, before the side-B profile`,
+            side: "B",
+          });
+          continue;
+        }
         const tool = pickPocketTool(plan, minWidth);
         if (!tool) continue;
         const singleSeconds = pocketSeconds(tool, f, x.validated);

@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -2668,7 +2668,166 @@ function cavityRestRuns(
   return { runs, runLenMm, totalLenMm };
 }
 
-export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
+/** Trochoidal slot (v428trochoidalslot): measured
+ * looping centre path (radius (width-dia)/2, pitch
+ * advance per revolution, radial engagement = actual
+ * pitch) + wall finish contour per level, recorded
+ * endmill only. Slot rects derive from the flown
+ * loops (layout/mirror frame), validated against the
+ * record; a hostile record, substituted tool,
+ * adaptive/generic plan, or clamp/neighbour over the
+ * slot refuses by name. */
+function buildTrochoidalSlot(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool,
+  clearanceZ: number, loops: Loop[], zTop: number, zBot: number,
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  const checked = validateTrochoidalSlotRecord(
+    (layer.est as { trochoidalslot?: unknown } | undefined)?.trochoidalslot);
+  if ("error" in checked) {
+    fail("trochoidalslot_record_missing",
+      `trochoidalslot layer ${layer.layer} carries no usable est.trochoidalslot record (${checked.error}) — refusing to guess the loops; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (tool.kind !== "endmill" ||
+      Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.05) {
+    fail("trochoidalslot_tool_mismatch",
+      `trochoidalslot layer ${layer.layer} was classified for a recorded endmill dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm — never substituted`);
+  }
+  if ((plan.kind !== "rough" && plan.kind !== "endmill") ||
+      (plan.allowance_mm ?? 0) > 0 ||
+      (plan as { clearing?: unknown }).clearing !== undefined) {
+    fail("trochoidalslot_plan_mismatch",
+      `trochoidalslot layer ${layer.layer} plan kind ${plan.kind} allowance ${plan.allowance_mm} clearing ${JSON.stringify((plan as { clearing?: unknown }).clearing)} is not the measured trochoidal rough — generic/adaptive/finish clearing never substitutes; re-plan from the STEP`);
+  }
+  if (Math.abs(layer.cut_depth - rec.slot_depth_mm) > 0.05 ||
+      Math.abs(layer.start_depth) > 0.05 ||
+      Math.abs((zTop - zBot) - rec.slot_depth_mm) > 0.05) {
+    fail("trochoidalslot_record_mismatch",
+      `trochoidalslot layer ${layer.layer}: start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.slot_depth_mm} mm — refusing to fly guessed loops; re-plan from the STEP`);
+  }
+  const rects = loops
+    .filter((lp) => lp.closed)
+    .map((lp) => {
+      const pts = loopPoints(lp);
+      return [
+        Math.min(...pts.map((p) => p.x)), Math.min(...pts.map((p) => p.y)),
+        Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y)),
+      ] as [number, number, number, number];
+    })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (rects.length !== rec.slots_mm.length) {
+    fail("trochoidalslot_slots_mismatch",
+      `trochoidalslot layer ${layer.layer} carries ${rects.length} slot loops but the record measured ${rec.slots_mm.length} slots — refusing to guess which slots fly`);
+  }
+  const want = [...rec.slots_mm].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i]!;
+    const w = Math.min(r[2] - r[0], r[3] - r[1]);
+    const len = Math.max(r[2] - r[0], r[3] - r[1]);
+    const ww = Math.min(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    const wl = Math.max(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    if (Math.abs(w - rec.slot_width_mm) > 0.05 ||
+        Math.abs(w - ww) > 0.05 || Math.abs(len - wl) > 0.05 ||
+        (rec.edge === "top" &&
+          r.some((v, k) => Math.abs(v - want[i]![k]!) > 0.05))) {
+      fail("trochoidalslot_slots_mismatch",
+        `trochoidalslot layer ${layer.layer} slot loop (${r.join(",")}) does not match the record slot (${want[i]!.join(",")}) width ${rec.slot_width_mm} mm — re-plan from the STEP`);
+    }
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        pt.x > r[0] && pt.x < r[2] && pt.y > r[1] && pt.y < r[3])) {
+        fail("trochoidalslot_neighbour_collision",
+          `trochoidalslot layer ${layer.layer}: neighbour part ${ko.name} stands inside the slot (${r.join(",")}) — move the parts apart or hand-cut the slot`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      if (cl.x + cl.w / 2 > r[0] && cl.x - cl.w / 2 < r[2] &&
+          cl.y + cl.d / 2 > r[1] && cl.y - cl.d / 2 < r[3]) {
+        fail("trochoidalslot_clamp_collision",
+          `trochoidalslot layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the slot (${r.join(",")}) — move the clamp in guides or hand-cut the slot`);
+      }
+    }
+  }
+  const entries: ToolpathEntry[] = [];
+  const rt = rec.tool_dia_mm / 2;
+  const rc = rec.loop_radius_mm;
+  const SEG = 16;
+  for (let li = 0; li < rec.level_count; li++) {
+    const levelZ = li === rec.level_count - 1
+      ? zBot
+      : zTop - rec.actual_stepdown_mm * (li + 1);
+    const prevZ = zTop - rec.actual_stepdown_mm * li;
+    const entry: ToolpathEntry = {
+      operation: "pocket", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: li },
+      z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [],
+      notes: li === 0 ? [
+        `trochoidalslot trochoidal slot milling: slot ` +
+        `${rec.slot_length_mm}x${rec.slot_width_mm} depth ` +
+        `${rec.slot_depth_mm} mm, ${rec.loop_count} loops radius ` +
+        `${rec.loop_radius_mm} mm at pitch ${rec.actual_pitch_mm} mm, ` +
+        `radial engagement ${rec.engagement_mm} mm = ` +
+        `${rec.engagement_pct.toFixed(1)}% of tool dia vs full-width ` +
+        `slot 100% (reduction ${rec.engagement_reduction_pct.toFixed(1)} ` +
+        `points), ${rec.level_count} levels at stepdown ` +
+        `${rec.actual_stepdown_mm} mm plus wall finish contour, ` +
+        `recorded endmill dia ${rec.tool_dia_mm} mm` +
+        (rec.edge === "bottom"
+          ? ", side-B bottom slot in the flipped frame" : ""),
+      ] : [],
+    };
+    for (const r of rects) {
+      const alongX = (r[2] - r[0]) >= (r[3] - r[1]);
+      const len = alongX ? r[2] - r[0] : r[3] - r[1];
+      const wid = alongX ? r[3] - r[1] : r[2] - r[0];
+      const loopsN = trochoidalslotLoops(len, wid, rec.pitch_mm);
+      const c0 = (alongX ? r[0] : r[1]) + wid / 2;
+      const tc = alongX ? (r[1] + r[3]) / 2 : (r[0] + r[2]) / 2;
+      const pt = (along: number, trans: number): [number, number] =>
+        alongX ? [along, trans] : [trans, along];
+      const loopPt = (centre: number, theta: number): [number, number] =>
+        pt(centre + rc * Math.cos(theta), tc + rc * Math.sin(theta));
+      const [sx, sy] = loopPt(c0, 0);
+      entry.moves.push(mvRapid(sx, sy, clearanceZ));
+      entry.moves.push(mvFeed(sx, sy, prevZ));
+      // Helical entry revolution at the first centre.
+      for (let i = 1; i <= SEG; i++) {
+        const [x, y] = loopPt(c0, (i / SEG) * 2 * Math.PI);
+        entry.moves.push(mvFeed(
+          x, y, prevZ + ((levelZ - prevZ) * i) / SEG));
+      }
+      // Trochoid: centre advances actual pitch per rev.
+      const revs = loopsN.count - 1;
+      const steps = revs * SEG;
+      for (let i = 1; i <= steps; i++) {
+        const theta = (i / SEG) * 2 * Math.PI;
+        const centre = c0 + loopsN.actualPitchMm * (i / SEG);
+        const [x, y] = loopPt(centre, theta);
+        entry.moves.push(mvFeed(x, y, levelZ));
+      }
+      // Wall finish contour, centre inset tool radius.
+      const corners: [number, number][] = [
+        [r[0] + rt, r[1] + rt], [r[2] - rt, r[1] + rt],
+        [r[2] - rt, r[3] - rt], [r[0] + rt, r[3] - rt],
+      ];
+      entry.moves.push(mvFeed(corners[0]![0], corners[0]![1], levelZ));
+      for (let i = 1; i <= 4; i++) {
+        const c = corners[i % 4]!;
+        entry.moves.push(mvFeed(c[0], c[1], levelZ));
+      }
+      entry.moves.push(mvRapid(
+        corners[0]![0], corners[0]![1], clearanceZ));
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
+export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[], ctx?: ChamferCollisionCtx): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
@@ -2679,6 +2838,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   const zBotBase = zOverride?.zBot ?? (layer.floor_z != null
     ? layer.floor_z
     : part.top_z - layer.start_depth - layer.cut_depth);
+  // Trochoidal slot (v428trochoidalslot): measured
+  // loops + wall finish replace generic pocket
+  // clearing on this layer, recorded endmill only.
+  if ((layer.est as { trochoidalslot?: unknown } | undefined)
+        ?.trochoidalslot !== undefined) {
+    return buildTrochoidalSlot(
+      layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
+  }
   const toolR = tool.dia_mm / 2;
   // Bull-nose (V4.17): the floor radius is what the tool cuts at the
   // tip plane (R - rc), and the rough stepdown is clamped to >= rc
@@ -14964,7 +15131,21 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         }
         made = pl.operation === "pocket"
-          ? buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport)
+          ? buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport, {
+              keepOuts: keepOuts.map((ko) => ({
+                name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts),
+              })),
+              clamps: (((job.workholding ?? null) as {
+                clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+              } | null)?.clamps ?? []).flatMap((c) => {
+                if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+                if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+                const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+                const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+                const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+                return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+              }),
+            })
           : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0), clTrim);
         if (clTrim !== null) {
           for (const e of made) {

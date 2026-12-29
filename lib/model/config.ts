@@ -681,6 +681,28 @@ export interface PeckdrillFlyConfig {
   retract_mm?: number;
 }
 
+/** Trochoidal slot fly (v428trochoidalslot): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (generic pocket clearing, engagement
+ * unmeasured). fly=true asks the classifier to
+ * measure a narrow rectangular slot wider than one
+ * tool diameter and fly trochoidal loops + wall
+ * finish before profile with a recorded endmill:
+ * name it here (dia_mm) or record endmills in the
+ * tool crib (largest fitting the slot territory).
+ * Optional pitch_mm (dia/10..dia/2.5; absent dia/5,
+ * 20% engagement) and stepdown_mm (dia/8..dia;
+ * absent dia/2). Tool data is NEVER invented and no
+ * silent substitution; no fitting endmill names
+ * trochoidalslot_not_flown and the generic pocket
+ * stands. */
+export interface TrochoidalslotFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  pitch_mm?: number;
+  stepdown_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1489,6 +1511,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies deep
    * holes with a config/crib drill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Trochoidal slot fly opt-in (v428trochoidalslot):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies narrow
+   * slots with a config/crib endmill. */
+  trochoidalslot?: TrochoidalslotFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1871,6 +1898,9 @@ export interface RunConfig {
   /** Measured peck drill fly opt-in (v428peckdrill),
    * same shape as Preferences.peckdrill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Trochoidal slot fly opt-in (v428trochoidalslot),
+   * same shape as Preferences.trochoidalslot. */
+  trochoidalslot?: TrochoidalslotFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2132,6 +2162,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   peckdrill_fly?: PeckdrillFlyConfig;
+  /** Trochoidal slot fly (v428trochoidalslot): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  trochoidalslot_fly?: TrochoidalslotFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

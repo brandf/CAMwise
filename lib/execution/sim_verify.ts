@@ -1566,6 +1566,57 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         }
 
+        if (op === "pocket" && (jl.trochoidalslot_hostile || jl.trochoidalslot)) {
+          // Trochoidal slot (v428trochoidalslot): hostile
+          // record / wrong tool / moves outside the slot
+          // or below the floor fail by name; the pocket
+          // void declaration below is the slot volume.
+          const rec = jl.trochoidalslot;
+          if (jl.trochoidalslot_hostile || !rec) {
+            fail("trochoidalslot_record_missing",
+              `trochoidalslot layer ${jl.layer}: ${jl.trochoidalslot_hostile ?? "no usable est.trochoidalslot record"} — refusing to declare guessed loops; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("trochoidalslot_tool_mismatch",
+                `layer ${jl.layer} trochoidalslot record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted tool`);
+            } else {
+              const rt = rec.tool_dia_mm / 2;
+              let bad = "";
+              let feedCount = 0;
+              for (const e of entries) {
+                for (const m of e.moves) {
+                  if (m.t !== "feed" && m.t !== "arc") continue;
+                  feedCount++;
+                  const p = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  if (p.z < floor - 0.05) {
+                    bad = `move z ${p.z} below slot floor ${floor}`;
+                    break;
+                  }
+                  if (p.z <= floor + rec.slot_depth_mm + 0.05 &&
+                      !rec.slots_mm.some((r) =>
+                        p.x >= r[0] + rt - 0.05 && p.x <= r[2] - rt + 0.05 &&
+                        p.y >= r[1] + rt - 0.05 && p.y <= r[3] - rt + 0.05)) {
+                    bad = `move (${p.x},${p.y},${p.z}) outside the slot walls`;
+                    break;
+                  }
+                }
+                if (bad) break;
+              }
+              if (!bad && feedCount < rec.loop_count * rec.level_count) {
+                bad = `${feedCount} feed moves for ${rec.loop_count} loops x ${rec.level_count} levels`;
+              }
+              if (bad) {
+                fail("trochoidalslot_moves_mismatch",
+                  `layer ${jl.layer} trochoidal moves do not match the record: ${bad} — re-plan from the STEP`);
+              } else {
+                res.note = `trochoidalslot: slot ${rec.slot_length_mm}x${rec.slot_width_mm} depth ${rec.slot_depth_mm}, ${rec.loop_count} loops at pitch ${rec.actual_pitch_mm} mm, radial engagement ${rec.engagement_pct.toFixed(1)}% vs full-width 100%, recorded endmill declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "pocket" || op === "facing") {
           // Fill the non-skipped closed loops (even-odd: islands
           // are holes automatically). A skipped loop stays uncut.

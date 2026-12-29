@@ -102,13 +102,13 @@ beforeAll(async () => {
     // Controls.
     plainPocket: () => cutAll([box(55, 30, 10, 105, 70, 19)]),
     plain: () => plate(),
-    // Bottom sheet part: 140x100x18, bottom slot
-    // 70x14 depth8 + bottom pocket originating flip.
+    // Bottom sheet part: 100x75x18, bottom slot
+    // 50x14 depth8 + bottom pocket originating flip.
     bottomSheetPart: () => cutAll(
-      [box(30, 43, -1, 100, 57, 8), box(105, 10, -1, 130, 35, 4)],
-      box(0, 0, 0, 140, 100, 18),
+      [box(20, 30, -1, 70, 44, 8), box(75, 6, -1, 95, 26, 4)],
+      box(0, 0, 0, 100, 75, 18),
     ),
-    plainSmall: () => box(0, 0, 0, 50, 40, 18),
+    plainSmall: () => box(0, 0, 0, 40, 30, 18),
   };
   for (const [name, build] of Object.entries(variants)) {
     const step = join(root, `${name}.step`);
@@ -130,7 +130,7 @@ beforeAll(async () => {
   };
   compound("sheetBottom", [
     load(steps.get("bottomSheetPart")!),
-    kernel.translate(load(steps.get("plainSmall")!), 160, 10, 0),
+    kernel.translate(load(steps.get("plainSmall")!), 115, 8, 0),
   ]);
 }, 1_800_000);
 
@@ -381,7 +381,8 @@ describe("trochoidal slot e2e", () => {
     const profIdx = ops.findIndex((o) => o.operation === "profile");
     expect(ddIdx).toBeGreaterThanOrEqual(0);
     expect(profIdx).toBeGreaterThan(ddIdx);
-    const moves = ops[ddIdx]!.moves as Obj[];
+    const moves = ops.filter((o) => o.layer.includes("TROCHOIDALSLOT"))
+      .flatMap((o) => o.moves as Obj[]);
     const feeds = moves.filter((m) => m.t === "feed" || m.t === "arc");
     // Loops stay inside slot walls (tool centre inset >=0
     // from walls minus loop reach): centre y in 46..54,
@@ -428,7 +429,7 @@ describe("trochoidal slot e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "250x150x18",
+      "200x125x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

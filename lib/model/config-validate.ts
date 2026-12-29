@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "peckdrill", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "peckdrill", "trochoidalslot", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -811,6 +811,7 @@ const COMMONLINE_KEYS = new Set(["fly", "dia_mm"]);
 const PENCILTRACE_KEYS = new Set(["fly", "ball_dia_mm", "raster_stepover_mm"]);
 const WATERLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepdown_mm", "raster_stepover_mm"]);
 const PECKDRILL_KEYS = new Set(["fly", "dia_mm", "peck_increment_mm", "retract_mm"]);
+const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2093,6 +2094,37 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "trochoidalslot") {
+      // Trochoidal slot fly (v428trochoidalslot):
+      // opt-in only, sibling of peckdrill. false =
+      // off; an object must name fly true/false; a
+      // config endmill names dia_mm, the loops name
+      // pitch_mm / stepdown_mm (tool data never
+      // invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: trochoidalslot_invalid: 'trochoidalslot' must be false or an object {fly, dia_mm?, pitch_mm?, stepdown_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, TROCHOIDALSLOT_KEYS, new Set(["fly"]), `${where}: trochoidalslot`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: trochoidalslot_fly_invalid: 'trochoidalslot.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "pitch_mm", "stepdown_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: trochoidalslot_tool_invalid: 'trochoidalslot.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : k === "pitch_mm" ? "loop pitch" : "stepdown"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3296,6 +3328,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["peckdrill"] !== undefined) {
     config.peckdrill = validated["peckdrill"] as RunConfig["peckdrill"];
   }
+  if (validated["trochoidalslot"] !== undefined) {
+    config.trochoidalslot = validated["trochoidalslot"] as RunConfig["trochoidalslot"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3984,6 +4019,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.peckdrill.fly
   ) {
     base.peckdrill_fly = { ...prefs.peckdrill };
+  }
+  // Trochoidal slot fly (v428trochoidalslot): same
+  // opt-in resolution as peckdrill — config file
+  // wins over preferences, absent carries no key.
+  const fileTrochoidalslot = file?.trochoidalslot;
+  if (fileTrochoidalslot !== undefined) {
+    if (fileTrochoidalslot !== false && fileTrochoidalslot.fly) {
+      base.trochoidalslot_fly = { ...fileTrochoidalslot };
+    }
+  } else if (
+    prefs?.trochoidalslot !== undefined &&
+    prefs.trochoidalslot !== false &&
+    prefs.trochoidalslot.fly
+  ) {
+    base.trochoidalslot_fly = { ...prefs.trochoidalslot };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

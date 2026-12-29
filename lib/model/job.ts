@@ -50,6 +50,7 @@ import type { CommonLineRecord } from "./common_line.ts";
 import type { PencilTraceRecord } from "./pencil_trace.ts";
 import type { WaterlineRecord } from "./waterline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
+import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -145,6 +146,14 @@ export interface BottomFeature {
    * the measured increments, never a bore. Absent
    * elsewhere (generic bottom drill byte-identical). */
   peckdrill?: PeckDrillRecord;
+  /** Trochoidal slot (v428trochoidalslot): present
+   * only on a bottom pocket the opt-in classifier
+   * measured as a narrow slot with a recorded
+   * endmill — the side-B layer carries it in
+   * est.trochoidalslot and flies the measured loops.
+   * Absent elsewhere (generic bottom pocket
+   * byte-identical). */
+  trochoidalslot?: TrochoidalSlotRecord;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -3085,6 +3094,15 @@ export interface LayerEstimate {
    * and recorded config/crib drill (never invented, no
    * bore substitution). Absent elsewhere. */
   peckdrill?: PeckDrillRecord;
+  /** Trochoidal slot (v428trochoidalslot): present
+   * only on a TROCHOIDALSLOT pocket layer the opt-in
+   * classifier emitted (or a side-B bottom pocket
+   * layer) — measured slot width/length/depth, loop
+   * radius/pitch/count, radial engagement vs
+   * full-width, and recorded config/crib endmill
+   * (never invented, no substitution). Absent
+   * elsewhere. */
+  trochoidalslot?: TrochoidalSlotRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

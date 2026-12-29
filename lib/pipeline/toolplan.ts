@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-  validatePencilTraceRecord, validateWaterlineRecord, validatePeckDrillRecord,
+  validatePencilTraceRecord, validateWaterlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -3996,6 +3996,34 @@ function sortedCentres(layer: PlanInputLayer): [number, number][] {
  * one approach above the floor, feeds the peck depth,
  * and retracts — the air above the floor is never pecked
  * at feed rate. */
+/** Trochoidal slot (v428trochoidalslot), as generated:
+ * per slot per level a helical entry revolution, the
+ * trochoid loops (circumference x loop count + travel)
+ * and the wall finish contour, at feed; rapids between
+ * levels/slots at clearance. */
+function estTrochoidalSlot(
+  layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
+): number {
+  const rec = layer.est.trochoidalslot!;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  let feedMm = 0;
+  for (const s of rec.slots_mm) {
+    const dx = s[2] - s[0];
+    const dy = s[3] - s[1];
+    const len = Math.max(dx, dy);
+    const wid = Math.min(dx, dy);
+    const loops = trochoidalslotLoops(len, wid, rec.pitch_mm).count;
+    const loopMm = loops * 2 * Math.PI * rec.loop_radius_mm +
+      Math.max(0, len - wid);
+    const finishMm = 2 * ((len - rec.tool_dia_mm) +
+      (wid - rec.tool_dia_mm));
+    feedMm += rec.level_count * (loopMm + finishMm);
+  }
+  const rapidMm = rec.slots_mm.length * rec.level_count *
+    (2 * clearanceGapMm(layer, st) + rec.slot_depth_mm);
+  return feedMm / feed + rapidMm / RAPID_MM_S;
+}
+
 function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const e = layer.est;
   const centres = sortedCentres(layer);
@@ -29269,6 +29297,24 @@ export function planTools(
     }
   }
 
+  // Trochoidal slot layers (v428trochoidalslot): the
+  // measured slot + recorded endmill are part of the
+  // design — a pocket layer naming a hostile record
+  // is unplannable, refused by name, never generic-
+  // pocketed or adaptive-cleared instead (generator/
+  // sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "pocket" || L.est.trochoidalslot === undefined) continue;
+    const checked = validateTrochoidalSlotRecord(L.est.trochoidalslot);
+    if ("error" in checked) {
+      return { plans: [], error: `trochoidalslot layer ${L.layer} names no usable trochoidalslot record (${checked.error}) — the measured slot and recorded endmill are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.slot_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `trochoidalslot layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.slot_depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Ogee layers (v428ogeeedge): the measured S-curve
   // + recorded ogee bit are part of the design — a
   // layer naming no usable record is unplannable,
@@ -29710,6 +29756,16 @@ export function planTools(
   }
 
   const emSizes = standardEndmillSizesMm(st);
+  // Trochoidal slot (v428trochoidalslot): the recorded
+  // endmill dia joins the candidate sizes (only when a
+  // trochoidal layer exists — default plans unchanged);
+  // the pocket branch below forces it in every plan.
+  for (const L of layers) {
+    const rec = L.operation === "pocket" ? L.est.trochoidalslot : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   const emTools = new Map(emSizes.map((d) => [d, makeEndmill(d, st)]));
   const holeDias = [...new Set(
     layers
@@ -29998,6 +30054,31 @@ export function planTools(
               estMemo(`bore|${li}|${tool.id}`, () => estBore(L, tool, st)),
             ));
           }
+        } else if (op === "pocket" && L.est.trochoidalslot !== undefined) {
+          // Trochoidal slot (v428trochoidalslot): the
+          // recorded endmill flies the measured loops +
+          // wall finish in every plan — never generic
+          // pocket clearing, adaptive morph, a finish/
+          // rest pair, or another tool substituted. A
+          // candidate set without the recorded dia dies.
+          const rec = L.est.trochoidalslot;
+          const tool = [...emSet]
+            .map((d) => emTools.get(d)!)
+            .find((t) => Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            ok = false;
+            break;
+          }
+          assigned.push(entry(tool, "rough",
+            `trochoidal slot milling: ${rec.loop_count} loops radius ` +
+            `${rec.loop_radius_mm} mm at pitch ${rec.actual_pitch_mm} mm, ` +
+            `radial engagement ${rec.engagement_mm} mm = ` +
+            `${rec.engagement_pct.toFixed(1)}% of tool dia vs full-width ` +
+            `slot 100% (reduction ${rec.engagement_reduction_pct.toFixed(1)} ` +
+            `points), ${rec.level_count} levels plus wall finish, ` +
+            `recorded endmill dia ${rec.tool_dia_mm} mm`,
+            estMemo(`trochoidalslot|${li}|${tool.id}`,
+              () => estTrochoidalSlot(L, tool, st))));
         } else if (op === "pocket") {
           // B3: no standard endmill admits this pocket — record
           // the skip and move on; it never kills a candidate.
@@ -31387,7 +31468,8 @@ export function planTools(
             // finish pass — absent keeps plans byte-identical.
             ...(e.rest ? { rest: e.rest } : {}),
             ...(e.dogbone_relief ? { dogbone_relief: e.dogbone_relief } : {}),
-            ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
+            ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
+              e._L.est.trochoidalslot === undefined
               ? {
                   clearing: "adaptive" as const,
                   ...(st.adaptive_engagement_mm != null
@@ -31402,7 +31484,8 @@ export function planTools(
                 }
               : {}),
             tabs: tabsMemo(e._L),
-            note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
+            note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
+              e._L.est.trochoidalslot === undefined
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
               : e.note) +
               (restNaming.has(e) ? `; ${restNaming.get(e)!.detail}` : ""),
