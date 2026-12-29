@@ -1093,7 +1093,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         const base =
           f.type === "pocket"
             ? `${part.name}__SIDE_B_POCKET_D${fmt(f.depth_mm)}`
-            : `${part.name}__SIDE_B_DRILL_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
+            : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
           part: part.name,
@@ -4996,7 +4996,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         centres: f.centre_mm ? [f.centre_mm] : [],
         diameter: f.dia_mm,
         ...(parent ? { depends_on: parent.layerName } : {}),
-        est: { depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm },
+        est: {
+          depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm,
+          ...(f.peckdrill ? { peckdrill: f.peckdrill } : {}),
+        },
         side: "bottom",
       });
     }
@@ -5150,18 +5153,54 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           side: "B",
         });
       } else {
-        const picked = pickDrillTool(plan, f.dia_mm ?? 0);
+        // Measured peck cycle (v428peckdrill): recorded
+        // drill only — if the plan carries no exact drill,
+        // add it (toolplan makeDrill shape via ensure
+        // path is endmill-only, so clone rates from the
+        // smallest plan tool); never bore it.
+        let picked = pickDrillTool(plan, f.dia_mm ?? 0);
+        if (f.peckdrill && picked?.kind !== "drill") {
+          const base = [...plan.tools]
+            .sort((a, b) => a.dia_mm - b.dia_mm)[0];
+          if (!base) continue;
+          const dia = f.dia_mm ?? f.peckdrill.tool_dia_mm;
+          const tool = {
+            ...base,
+            id: `D${fmt(dia)}`,
+            kind: "drill" as const,
+            dia_mm: dia,
+            name: `Drill ${fmt(dia)} mm`,
+            stepover_mm: 0,
+            peck: true,
+          };
+          if (!plan.tools.some((t) => t.id === tool.id)) {
+            plan.tools.push(tool);
+          }
+          picked = { tool, kind: "drill" };
+        }
         if (!picked) continue;
         added.push({
           layer: x.layerName,
           operation: "drill",
           kind: picked.kind,
           tool_id: picked.tool.id,
-          seconds: drillSeconds(picked.tool, picked.kind, f.dia_mm ?? 0, f.depth_mm, 1),
+          seconds: f.peckdrill
+            ? r1(
+                (f.peckdrill.peck_count * (f.depth_mm + f.peckdrill.retract_mm)) /
+                  Math.max(picked.tool.plunge_mm_s, 0.1) +
+                f.peckdrill.peck_count)
+            : drillSeconds(picked.tool, picked.kind, f.dia_mm ?? 0, f.depth_mm, 1),
           allowance_mm: 0,
           overcut_mm_per_side: 0,
           tabs: null,
           note:
+            (f.peckdrill
+              ? `peckdrill side-B measured peck cycle: ratio ` +
+                `${f.peckdrill.depth_ratio.toFixed(2)}, ` +
+                `${f.peckdrill.peck_count} pecks at ` +
+                `${f.peckdrill.peck_increment_mm} mm, retract ` +
+                `${f.peckdrill.retract_mm} mm, recorded drill; `
+              : "") +
             `side-B bottom drill D${fmt(f.dia_mm ?? 0)} in the flipped frame, depth ` +
             `${fmt(f.depth_mm)}` +
             (f.start_depth_mm

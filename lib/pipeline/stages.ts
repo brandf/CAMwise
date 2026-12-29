@@ -2476,6 +2476,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             const [cx, cy] = pt(f.centre_mm[0], f.centre_mm[1]);
             f.centre_mm = [pyRound(cx, 3), pyRound(cy, 3)];
           }
+          if (f.peckdrill !== undefined) {
+            // Measured peck record centres (v428peckdrill)
+            // move with the census centre.
+            f.peckdrill = {
+              ...f.peckdrill,
+              centres_mm: f.peckdrill.centres_mm.map(([x, y]) => {
+                const [mx, my] = pt(x, y);
+                return [pyRound(mx, 3), pyRound(my, 3)] as [number, number];
+              }),
+            };
+          }
           if (f.outline_mm !== undefined) {
             const move = (poly: [number, number][]): [number, number][] =>
               poly.map(([x, y]) => {
@@ -3092,6 +3103,26 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               waterline: {
                 ...wrec,
                 centre_mm: [pyRound(mx, 3) + 0, pyRound(my, 3) + 0],
+              } as never,
+            };
+          }
+        }
+        if (L.est.peckdrill !== undefined) {
+          const pk = L.est.peckdrill as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const centres = pk.centres_mm;
+          if (Array.isArray(centres) && centres.length >= 1 &&
+              centres.every(finitePair)) {
+            L.est = {
+              ...L.est,
+              peckdrill: {
+                ...pk,
+                centres_mm: centres.map(([x, y]: [number, number]) => {
+                  const [mx, my] = pt(x, y);
+                  return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                }),
               } as never,
             };
           }

@@ -661,6 +661,26 @@ export interface WaterlineFlyConfig {
   raster_stepover_mm?: number;
 }
 
+/** Measured peck drilling fly (v428peckdrill):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (generic drill pecks a fixed 1x dia,
+ * ratio/increment unmeasured). fly=true asks the
+ * classifier to measure deep holes (depth/dia >= 3)
+ * and fly a recorded peck cycle before profile with a
+ * recorded drill: name it here (dia_mm, must equal the
+ * hole dia) or record drills in the tool crib (exact
+ * dia). Optional peck_increment_mm (dia/4..dia; absent
+ * dia/2) and retract_mm (0.5..10; absent 2). Tool data
+ * is NEVER invented and an endmill bore is never
+ * substituted; no matching drill names
+ * peckdrill_not_flown and the generic drill stands. */
+export interface PeckdrillFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  peck_increment_mm?: number;
+  retract_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1464,6 +1484,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + waterlines
    * with a config/crib ball-nose fitting the floor. */
   waterline?: WaterlineFlyConfig | false;
+  /** Measured peck drill fly opt-in (v428peckdrill):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies deep
+   * holes with a config/crib drill. */
+  peckdrill?: PeckdrillFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1843,6 +1868,9 @@ export interface RunConfig {
   /** Modeled waterline fly opt-in (v428waterline),
    * same shape as Preferences.waterline. */
   waterline?: WaterlineFlyConfig | false;
+  /** Measured peck drill fly opt-in (v428peckdrill),
+   * same shape as Preferences.peckdrill. */
+  peckdrill?: PeckdrillFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2099,6 +2127,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default OFF. */
   waterline_fly?: WaterlineFlyConfig;
+  /** Measured peck drill fly (v428peckdrill): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  peckdrill_fly?: PeckdrillFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

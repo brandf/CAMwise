@@ -575,7 +575,14 @@ function validateToolpaths(
             && Math.abs(m.x - prev.x) <= 0.001 && Math.abs(m.y - prev.y) <= 0.001;
           const fromClearance = prev !== null && prev.z >= clearance - 0.001;
           const aboveFloor = floorZ !== null && m.z >= floorZ - 0.001;
-          if (!((entry.operation === "bore" || entry.operation === "drill") && vertical && fromClearance && aboveFloor)) {
+          // Measured peck retract (v428peckdrill): a
+          // vertical rapid UP out of the hole to the
+          // recorded retract plane above the opening
+          // (floorZ = opening) is the chip-clearing
+          // retract — safe by shape, like rapid-down.
+          const retractUp = prev !== null && m.z > prev.z &&
+            floorZ !== null && m.z >= floorZ - 0.001;
+          if (!((entry.operation === "bore" || entry.operation === "drill") && vertical && aboveFloor && (fromClearance || retractUp))) {
             fail(`${where}.moves`, `rapid at z=${m.z} is below clearance_z_mm ${clearance}`); opBad = true; break;
           }
         }

@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-  validatePencilTraceRecord, validateWaterlineRecord,
+  validatePencilTraceRecord, validateWaterlineRecord, validatePeckDrillRecord,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4003,8 +4003,15 @@ function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): 
   const startDepth = layer.start_depth ?? 0.0;
   const cutDepth = depthMm(layer);
   const fullDepth = startDepth + cutDepth;
-  const peck = Math.max(tool.dia_mm, 0.1);
-  const gap = clearanceGapMm(layer, st);
+  // Measured peck cycle (v428peckdrill): a recorded
+  // increment prices exactly as generated (retract to
+  // opening+retract, re-plunge from there); absent, the
+  // generic 1x dia peck from clearance stands.
+  const peckRec = layer.est.peckdrill;
+  const peck = peckRec
+    ? Math.max(peckRec.peck_increment_mm, 0.1)
+    : Math.max(tool.dia_mm, 0.1);
+  const gap = peckRec ? peckRec.retract_mm : clearanceGapMm(layer, st);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const dep = layer.depends_on;
   const rapidDown =
@@ -4020,14 +4027,15 @@ function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): 
     const nPecks = Math.max(1, ceilEps(cutDepth / peck));
     for (let k = 1; k <= nPecks; k++) {
       const depthK = k === nPecks ? cutDepth : k * peck;
-      feedS += (BORE_RAPID_APPROACH_MM + depthK) / plunge;
+      feedS += ((peckRec ? gap : BORE_RAPID_APPROACH_MM) + depthK) / plunge;
       rapidS += (gap + startDepth - BORE_RAPID_APPROACH_MM) / RAPID_MM_S;
       rapidS += (gap + startDepth + depthK) / RAPID_MM_S;
     }
   } else {
-    const nPecks = Math.max(1, ceilEps(fullDepth / peck));
+    const cycleDepth = peckRec ? cutDepth : fullDepth;
+    const nPecks = Math.max(1, ceilEps(cycleDepth / peck));
     for (let k = 1; k <= nPecks; k++) {
-      const depthK = k === nPecks ? fullDepth : k * peck;
+      const depthK = k === nPecks ? cycleDepth : k * peck;
       feedS += (gap + depthK) / plunge;
       rapidS += (gap + depthK) / RAPID_MM_S;
     }
@@ -29243,6 +29251,24 @@ export function planTools(
     }
   }
 
+  // Peck drill layers (v428peckdrill): the measured
+  // deep hole + recorded drill are part of the design
+  // — a drill layer naming a hostile record is
+  // unplannable, refused by name, never bored with an
+  // endmill instead (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "drill" || L.est.peckdrill === undefined) continue;
+    const checked = validatePeckDrillRecord(L.est.peckdrill);
+    if ("error" in checked) {
+      return { plans: [], error: `peckdrill layer ${L.layer} names no usable peckdrill record (${checked.error}) — the measured deep hole and recorded drill are part of the design` };
+    }
+    if (Math.abs((L.diameter ?? 0) - checked.record.hole_dia_mm) > 0.05 ||
+        Math.abs((L.cut_depth ?? 0) - checked.record.hole_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0) - checked.record.start_depth_mm) > 0.05) {
+      return { plans: [], error: `peckdrill layer ${L.layer} dia/start/cut ${L.diameter}/${L.start_depth}/${L.cut_depth} do not match the record dia/start/depth ${checked.record.hole_dia_mm}/${checked.record.start_depth_mm}/${checked.record.hole_depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Ogee layers (v428ogeeedge): the measured S-curve
   // + recorded ogee bit are part of the design — a
   // layer naming no usable record is unplannable,
@@ -29846,7 +29872,11 @@ export function planTools(
     const dia = L.est.hole_dia_mm;
     const cap = toolCapMm(L, partMinDim, st);
     const boreable = emSizes.some((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05 && (cap === null || d <= cap + 1e-9));
-    if (!boreable) forcedDrillDias.add(pyRound(dia, 3));
+    // Measured peck cycle (v428peckdrill): the recorded
+    // drill is part of the design — never bored.
+    if (!boreable || L.est.peckdrill !== undefined) {
+      forcedDrillDias.add(pyRound(dia, 3));
+    }
   }
   const choiceDias = holeDias.filter((d) => !forcedDrillDias.has(d));
   let drillModes: Set<number>[];
@@ -29942,7 +29972,11 @@ export function planTools(
           const dia = e.hole_dia_mm ?? L.diameter ?? 0;
           if (drillSet.has(dia)) {
             const tool = drillTools.get(dia)!;
-            assigned.push(entry(tool, "drill", "drill", estMemo(`drill|${li}|${tool.id}`, () => estDrill(L, tool, st))));
+            assigned.push(entry(tool, "drill",
+              L.est.peckdrill
+                ? `peckdrill measured peck cycle: ratio ${L.est.peckdrill.depth_ratio.toFixed(2)}, ${L.est.peckdrill.peck_count} pecks at ${L.est.peckdrill.peck_increment_mm} mm, retract ${L.est.peckdrill.retract_mm} mm, recorded drill`
+                : "drill",
+              estMemo(`drill|${li}|${tool.id}`, () => estDrill(L, tool, st))));
           } else {
             // Bore with the largest endmill in the set that fits
             // inside the hole (needs room to orbit: ratio gate

@@ -1684,6 +1684,57 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
           if (!res.probes) res.note = "no interior probe point fits (pocket too small for the tool to reach an inset point)";
         } else if (op === "drill" || op === "bore") {
+          // Measured peck cycle (v428peckdrill): hostile
+          // record / wrong tool / peck moves not matching
+          // the recorded increment+count+retract fail by
+          // name; the drill disc declaration below is the
+          // hole volume either way.
+          if (jl.peckdrill_hostile || jl.peckdrill) {
+            const rec = jl.peckdrill;
+            if (jl.peckdrill_hostile || !rec) {
+              fail("peckdrill_record_missing",
+                `peckdrill layer ${jl.layer}: ${jl.peckdrill_hostile ?? "no usable est.peckdrill record"} — refusing to declare a guessed cycle; re-plan from the STEP`);
+            } else {
+              const entry = entries[0];
+              const tool = entry ? tools.get(entry.tool_id) : undefined;
+              if (!tool || tool.kind !== "flat" ||
+                  Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+                fail("peckdrill_tool_mismatch",
+                  `layer ${jl.layer} peckdrill record names a drill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching drill"} — the verifier checks the recorded drill, never a substituted bore`);
+              } else {
+                // Peck bottoms per centre: feed moves at
+                // the centre, count == peck_count, deepest
+                // == floor, increments == recorded.
+                const moves = entry.moves;
+                for (const [cx, cy] of rec.centres_mm) {
+                  const bottoms = moves
+                    .filter((m) => {
+                      const e = (m as { end?: { x: number; y: number; z: number } }).end ??
+                        (m as unknown as { x: number; y: number; z: number });
+                      return m.t === "feed" &&
+                        Math.abs(e.x - cx) < 0.05 &&
+                        Math.abs(e.y - cy) < 0.05;
+                    })
+                    .map((m) => ((m as { end?: { z: number } }).end ??
+                      (m as unknown as { z: number })).z)
+                    .sort((a, b) => b - a);
+                  const openingZ = floor + rec.hole_depth_mm;
+                  const want = Array.from(
+                    { length: rec.peck_count },
+                    (_, k) => k === rec.peck_count - 1
+                      ? floor
+                      : openingZ - (k + 1) * rec.peck_increment_mm);
+                  if (bottoms.length !== want.length ||
+                      bottoms.some((z, i) => Math.abs(z - want[i]!) > 0.05)) {
+                    fail("peckdrill_cycle_mismatch",
+                      `layer ${jl.layer} peck bottoms at (${cx},${cy}) are ${JSON.stringify(bottoms)} but the record measured ${rec.peck_count} pecks at increment ${rec.peck_increment_mm} mm to floor ${floor} — re-plan from the STEP`);
+                    break;
+                  }
+                }
+                res.note = `peckdrill: dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm} ratio ${rec.depth_ratio.toFixed(2)}, ${rec.peck_count} pecks at ${rec.peck_increment_mm} mm, retract ${rec.retract_mm} mm, recorded drill declared from the validated record`;
+              }
+            }
+          }
           jl.loops.forEach((loop, li) => {
             if (!loop.closed || skipped.has(li)) return;
             const pts = loopPts[li];

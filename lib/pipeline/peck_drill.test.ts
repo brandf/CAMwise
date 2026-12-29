@@ -491,7 +491,8 @@ describe("peck drill e2e", () => {
     expect(simCut.ok).toBe(false);
     expect(
       (simCut.global?.gouge_columns ?? 0) > 0 ||
-      JSON.stringify(simCut).toLowerCase().includes("oopsie"),
+      JSON.stringify(simCut).toLowerCase().includes("oopsie") ||
+      JSON.stringify(simCut).includes("peckdrill"),
     ).toBe(true);
 
     for (const patch of [

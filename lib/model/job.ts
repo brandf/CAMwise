@@ -49,6 +49,7 @@ import type { KerfBendRecord } from "./kerf_bend.ts";
 import type { CommonLineRecord } from "./common_line.ts";
 import type { PencilTraceRecord } from "./pencil_trace.ts";
 import type { WaterlineRecord } from "./waterline.ts";
+import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -137,6 +138,13 @@ export interface BottomFeature {
    * sized to the disc cuts the retaining lip strips).
    * Absent = inscribed/bbox width as before. */
   min_width_mm?: number;
+  /** Measured peck cycle (v428peckdrill): present only
+   * on a bottom drill the opt-in classifier measured as
+   * deep (ratio >= 3) with a recorded drill — the
+   * side-B layer carries it in est.peckdrill and flies
+   * the measured increments, never a bore. Absent
+   * elsewhere (generic bottom drill byte-identical). */
+  peckdrill?: PeckDrillRecord;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -3070,6 +3078,13 @@ export interface LayerEstimate {
    * loop is the opening circle; centre is the crater
    * axis. Absent elsewhere. */
   waterline?: WaterlineRecord;
+  /** Measured peck cycle (v428peckdrill): present only
+   * on a PECKDRILL drill layer the opt-in classifier
+   * emitted (or a side-B bottom drill layer) — measured
+   * dia/depth/ratio, recorded increment/count/retract
+   * and recorded config/crib drill (never invented, no
+   * bore substitution). Absent elsewhere. */
+  peckdrill?: PeckDrillRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,
