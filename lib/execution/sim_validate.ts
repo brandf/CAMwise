@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, tenonFrame, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, orringgrooveVoidContainsMm, kerfbendVoidContainsMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, commonlineVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, tenonFrame, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, orringgrooveVoidContainsMm, kerfbendVoidContainsMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, waterlineVoidContainsMm, waterlineSurfaceDepthMm, commonlineVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2963,6 +2963,100 @@ export function buildStockOverlay(
           expectedExtraAt,
           expectedExtraLabel:
             "pencil valley raster scallop / end-wall residual",
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "waterline") {
+      // Waterline crater (v428waterline): exactly the
+      // validated crater volume from the measured
+      // record — never the moves. At radius r the void
+      // surface rises h(r) = depth - surfaceDepth(r)
+      // above the floor (floor disc + steep wall);
+      // material below that surface stays intended, so
+      // a contour cutting the wall reads gouge/oopsie.
+      // Top / flipped-frame bottom: void
+      // [z_bottom + h(r), z_top] (loMap = crater
+      // surface). Bottom transformed back to side-A
+      // (z_bottom = opening, z_top = crater ceiling):
+      // void [z_bottom, z_top - h(r)] (hiMap).
+      // Expected-extra cap: waterline scallop between
+      // contour levels on the wall, and the ball
+      // clearing scallop on the floor disc —
+      // decomposed, not a failure. No record = no void:
+      // the flown crater then reads as unexpected
+      // removal.
+      const rec = l.waterline;
+      if (rec) {
+        const bottomVoid = rec.edge === "bottom" &&
+          l.transformed_from_side_b === true;
+        const ext = rec.ball_dia_mm / 2 + 4;
+        const minX = rec.centre_mm[0] - rec.opening_radius_mm - ext;
+        const maxX = rec.centre_mm[0] + rec.opening_radius_mm + ext;
+        const minY = rec.centre_mm[1] - rec.opening_radius_mm - ext;
+        const maxY = rec.centre_mm[1] + rec.opening_radius_mm + ext;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = bottomVoid
+          ? undefined
+          : new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_bottom_mm)
+          : undefined;
+        const expectedExtraAt =
+          new Float32Array(bboxW * (vj1 - vj0 + 1));
+        const rb = rec.ball_dia_mm / 2;
+        const floorScallop = rb - Math.sqrt(Math.max(0,
+          rb * rb - (rec.ball_dia_mm / 4) ** 2));
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (!waterlineVoidContainsMm(rec, cx, cy)) continue;
+            m[j * nx + i] = 1;
+            const radius = Math.hypot(
+              cx - rec.centre_mm[0], cy - rec.centre_mm[1]);
+            const h = rec.depth_mm -
+              waterlineSurfaceDepthMm(rec, radius);
+            const idx = (j - vj0) * bboxW + (i - vi0);
+            if (bottomVoid) {
+              hiMap![idx] = l.z_top_mm - h;
+            } else {
+              loMap![idx] = l.z_bottom_mm + h;
+            }
+            // Wall scallop protrudes normal to the
+            // steep wall; as a vertical height cap it
+            // reads scallop*tan(phi). The sharp
+            // floor/wall corner within one ball radius
+            // of the floor radius is the corner residual
+            // a ball-nose cannot form (last contour
+            // tangent to wall and floor together) —
+            // decomposed, not a failure.
+            expectedExtraAt[idx] =
+              Math.abs(radius - rec.floor_radius_mm) <= rb
+                ? rb
+                : radius <= rec.floor_radius_mm
+                  ? floorScallop
+                  : rec.waterline_scallop_mm *
+                    Math.tan(rec.wall_angle_deg * Math.PI / 180);
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          ...(loMap ? { loMap } : {}),
+          ...(hiMap ? { hiMap } : {}),
+          expectedExtraAt,
+          expectedExtraLabel:
+            "waterline contour scallop / floor-wall corner residual",
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

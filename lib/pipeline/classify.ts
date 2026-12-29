@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -385,6 +385,11 @@ export interface ClassifyOptions {
    * off and classification byte-identical. Resolved
    * from config penciltrace in classifySolids. */
   penciltraceFly?: PenciltraceFlyConfig | null;
+  /** Modeled waterline fly (v428waterline): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config waterline in classifySolids. */
+  waterlineFly?: WaterlineFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15210,6 +15215,373 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled waterline steep wall
+  // (v428waterline): opt-in only (config
+  // waterline.fly=true; default off byte-identical).
+  // A waterline crater is a steep conical wall
+  // (55..85deg from horizontal) with a flat floor disc
+  // and circular opening on a face. Census reads it as
+  // a v-carve tapered pocket (top) or second-side
+  // pocket + post-process taper (bottom), slope/
+  // levels/scallop unnamed — here centre/opening+floor
+  // radii/depth/wall angle/edge land are MEASURED from
+  // the solid faces (vertical-axis cone + floor disc,
+  // never assumed), the raster-only scallop on the
+  // steep wall is measured from the recorded/default
+  // stepover, and constant-Z contour levels at the
+  // recorded/default stepdown fly before the profile
+  // only with a recorded config/crib ball-nose fitting
+  // the floor (tool data never invented, endmill/
+  // core-box/too-large/tiny refused). A bottom crater
+  // flies only side-B in a ready flip. No tool / tool
+  // mismatch / shallow or near-vertical slope / depth
+  // or floor out of territory / partial (clipped) cone
+  // or floor / neighbour or profile-edge land are
+  // named waterline_not_flown / waterline_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. The floor disc distinguishes
+  // it from a countersink/chamfer cone; the steep slope
+  // distinguishes it from shallow raster/scallop faces
+  // and vertical pocket walls: those keep their
+  // ownership, never double-flown.
+  interface WaterlineDetection {
+    layerName: string;
+    record: WaterlineRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const waterlineDetections: WaterlineDetection[] = [];
+  const waterlineFaces = new Set<FaceRec>();
+  if (opts.waterlineFly?.fly) {
+    const wlCfg = opts.waterlineFly;
+    const wlRemedy =
+      "remedy: record a ball-nose fitting the crater floor " +
+      "(config waterline.ball_dia_mm, or a ball-nose " +
+      "BN<dia> in the tool crib — an endmill/core-box is " +
+      "never silently substituted), remodel the wall steep " +
+      "with surviving lands, move the crater/feature, or " +
+      "hand-finish the steep wall after the CNC cut";
+    interface WlCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      openingR: number; floorR: number;
+      depth: number; wallDeg: number;
+      face: FaceRec;
+      floorFace: FaceRec | null;
+      areaRatio: number;
+    }
+    const wlCands: WlCand[] = [];
+    for (const f of faces) {
+      if (f.kind !== "cone" || engravingFaces.has(f) ||
+          penciltraceFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cone") continue;
+      if (Math.abs(Math.abs(data.axis.z) - 1) > 0.02) continue;
+      const semiDeg = Math.abs(data.semiAngle * 180 / Math.PI);
+      const wallDeg = 90 - semiDeg;
+      if (!(wallDeg >= 15 && wallDeg <= 89)) continue;
+      const zLo = f.bbox.zmin;
+      const zHi = f.bbox.zmax;
+      const depth = zHi - zLo;
+      if (!(depth >= 1)) continue;
+      const top = Math.abs(zHi - zmax) <= 0.06;
+      const bottom = Math.abs(zLo - zmin) <= 0.06;
+      if (!top && !bottom) continue;
+      const radiusAt = (z: number): number =>
+        data.refRadius +
+        (z - data.location.z) * data.axis.z * Math.tan(data.semiAngle);
+      const openingR = radiusAt(top ? zmax : zmin);
+      const floorR = radiusAt(top ? zLo : zHi);
+      // Internal crater only: opening wider than floor
+      // (a boss cone narrowing upward is not claimed).
+      if (!(floorR >= 3) || !(openingR > floorR + 0.05)) continue;
+      const cx = data.location.x;
+      const cy = data.location.y;
+      const floorZ = top ? zLo : zHi;
+      // Flat floor disc: planar face at the floor Z
+      // whose outer wire is the floor circle.
+      let floorFace: FaceRec | null = null;
+      for (const { z, face } of planarZ) {
+        if (Math.abs(z - floorZ) > 0.06) continue;
+        if (Math.hypot(face.center.x - cx, face.center.y - cy) > 0.1) {
+          continue;
+        }
+        const pts = wireSamplePoints(kernel, face.outer);
+        if (pts.length < 8) continue;
+        if (pts.every((q) =>
+          Math.abs(Math.hypot(q.x - cx, q.y - cy) - floorR) <= 0.15)) {
+          floorFace = face;
+          break;
+        }
+      }
+      const slant = depth / Math.sin(wallDeg * Math.PI / 180);
+      const wantArea = Math.PI * (openingR + floorR) * slant;
+      wlCands.push({
+        edge: top ? "top" : "bottom",
+        cx: pyRound(cx, 3) + 0, cy: pyRound(cy, 3) + 0,
+        openingR: pyRound(openingR, 3),
+        floorR: pyRound(floorR, 3),
+        depth: pyRound(depth, 3),
+        wallDeg: pyRound(wallDeg, 3),
+        face: f,
+        floorFace,
+        areaRatio: wantArea > 0 ? f.area / wantArea : 0,
+      });
+    }
+    const wlProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const cand of wlCands) {
+      const { edge, depth } = cand;
+      const measured =
+        `${edge} steep conical wall centre ` +
+        `(${fmt(cand.cx)},${fmt(cand.cy)}) opening radius ` +
+        `${fmt(cand.openingR)} mm floor radius ` +
+        `${fmt(cand.floorR)} mm depth ${fmt(depth)} mm wall ` +
+        `angle ${fmt(cand.wallDeg)} deg`;
+      const notFlown = (why: string, ambiguous = false): void => {
+        flags.push(
+          `${ambiguous ? "waterline_ambiguous" : "waterline_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${wlRemedy}; the ` +
+            `census v-carve/pocket/post-process artifacts stand`,
+        );
+      };
+      if (!cand.floorFace || cand.areaRatio < 0.9) {
+        notFlown(
+          `partial crater: ${!cand.floorFace
+            ? "no flat floor disc stands at the cone base"
+            : `cone area is ${(cand.areaRatio * 100).toFixed(0)}% of the full frustum`} ` +
+            "— ambiguous steep wall, the cone/floor is clipped " +
+            "by a neighbour feature and constant-Z contours " +
+            "cannot follow it whole (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the crater edge " +
+            "land against — the edge position is part of " +
+            "the design",
+        );
+        continue;
+      }
+      let edgeLand = Infinity;
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * 2 * Math.PI;
+        edgeLand = Math.min(edgeLand, wlProfileDist(
+          cand.cx + cand.openingR * Math.cos(a),
+          cand.cy + cand.openingR * Math.sin(a),
+        ));
+      }
+      edgeLand = pyRound(edgeLand, 3);
+      // Recorded ball-nose: config wins, else largest
+      // fitting crib ball-nose. Endmill/core-box never
+      // substitutes.
+      let wlTool: { dia: number; source: string } | null = null;
+      if (wlCfg.ball_dia_mm !== undefined) {
+        wlTool = { dia: wlCfg.ball_dia_mm, source: "config ball-nose" };
+      } else {
+        const cribBn = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "ball-nose" &&
+            t.dia_mm <= cand.floorR + WATERLINE_MATCH_TOL_MM &&
+            t.dia_mm >= 2 - WATERLINE_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribBn.length) {
+          wlTool = {
+            dia: cribBn[0]!.dia_mm,
+            source: `tool crib ${cribBn[0]!.id}`,
+          };
+        }
+      }
+      if (!wlTool) {
+        const other = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "endmill" || t.kind === "core-box");
+        notFlown(
+          "no recorded tool fitting the crater floor: config " +
+            "names no ball_dia_mm and the tool crib records no " +
+            "fitting ball-nose" +
+            (other
+              ? " (a crib endmill/core-box is recorded but is " +
+                "never silently substituted for a ball-nose)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const stepdown = wlCfg.stepdown_mm ?? wlTool.dia / 4;
+      const rasterStepover = wlCfg.raster_stepover_mm ?? wlTool.dia / 2;
+      const intervals = waterlineIntervals({
+        depth_mm: depth, wall_angle_deg: cand.wallDeg,
+        ball_dia_mm: wlTool.dia, stepdown_mm: stepdown,
+      });
+      const span = waterlineContactSpanMm({
+        depth_mm: depth, wall_angle_deg: cand.wallDeg,
+        ball_dia_mm: wlTool.dia,
+      });
+      const actualStepdown = pyRound(span / intervals, 3);
+      const wallSpacing = pyRound(
+        actualStepdown / Math.sin(cand.wallDeg * Math.PI / 180), 3);
+      const waterlineScallop = pyRound(
+        waterlineScallopMm(wlTool.dia, wallSpacing), 6);
+      const rasterScallop = pyRound(waterlineRasterScallopMm({
+        wall_angle_deg: cand.wallDeg, ball_dia_mm: wlTool.dia,
+        raster_stepover_mm: rasterStepover,
+      }), 6);
+      const record: WaterlineRecord = {
+        centre_mm: [cand.cx, cand.cy],
+        opening_radius_mm: cand.openingR,
+        floor_radius_mm: cand.floorR,
+        depth_mm: depth,
+        wall_angle_deg: cand.wallDeg,
+        edge_land_mm: edgeLand,
+        ball_dia_mm: wlTool.dia,
+        tool_source: wlTool.source,
+        stepdown_mm: pyRound(stepdown, 3),
+        level_count: intervals + 1,
+        actual_stepdown_mm: actualStepdown,
+        wall_spacing_mm: wallSpacing,
+        raster_stepover_mm: pyRound(rasterStepover, 3),
+        raster_scallop_mm: rasterScallop,
+        waterline_scallop_mm: waterlineScallop,
+        scallop_reduction_mm: pyRound(rasterScallop - waterlineScallop, 6),
+        ...(edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: zmin }
+          : {}),
+      };
+      const validated = validateWaterlineRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        waterlineDiscDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + WATERLINE_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the crater opening is below ` +
+            `${WATERLINE_MIN_LAND_MM} mm — the contour levels ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const mergedNear = wlCands.some((o) => {
+        if (o === cand || o.edge !== edge) return false;
+        const d = Math.hypot(o.cx - cand.cx, o.cy - cand.cy);
+        return d - (o.openingR + cand.openingR) <
+          WATERLINE_MIN_LAND_MM - 0.01;
+      });
+      if (mergedNear) {
+        notFlown(
+          "merged craters: land between crater openings is " +
+            `below the ${WATERLINE_MIN_LAND_MM} mm minimum ` +
+            "— ambiguous crater pair, no land stands between " +
+            "the openings (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      // Consume census artifacts: cone taper entry, the
+      // v-carve tapered-pocket proposal on this crater
+      // (top), and the second-side pocket flag (bottom).
+      // The opening wire is consumed where through cuts
+      // are built.
+      waterlineFaces.add(cand.face);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (nonprismInfo[i]!.face === cand.face) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      for (let i = vcarveDetections.length - 1; i >= 0; i--) {
+        const det = vcarveDetections[i]!;
+        if (Math.hypot(
+          det.pocket.face.center.x - cand.cx,
+          det.pocket.face.center.y - cand.cy) <= 0.1 &&
+            Math.abs(det.pocket.depth - depth) <= 0.1) {
+          vcarveDetections.splice(i, 1);
+          for (let j = flags.length - 1; j >= 0; j--) {
+            if (flags[j]!.startsWith("vcarve_detected:")) {
+              flags.splice(j, 1);
+              break;
+            }
+          }
+          break;
+        }
+      }
+      if (edge === "bottom") {
+        for (let j = flags.length - 1; j >= 0; j--) {
+          const m = flags[j]!.match(
+            /^POCKET NOT FROM TOP \(second-side pocket.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/);
+          if (!m) continue;
+          const fcx = (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2;
+          const fcy = (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2;
+          if (Math.hypot(fcx - cand.cx, fcy - cand.cy) <= 0.1) {
+            flags.splice(j, 1);
+            break;
+          }
+        }
+      }
+      const wlBase =
+        `WATERLINE${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_R${fmt(cand.openingR)}_D${fmt(depth)}`;
+      const wlSame = waterlineDetections.filter(
+        (d) => d.layerName === wlBase ||
+          d.layerName.startsWith(`${wlBase}_`)).length;
+      const layerName = wlSame === 0 ? wlBase : `${wlBase}_${wlSame + 1}`;
+      const segs: ClassSeg[] = [{
+        kind: "circle", c: { x: cand.cx, y: cand.cy },
+        r: cand.openingR,
+      }];
+      const poly: Pt[] = [];
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * 2 * Math.PI;
+        poly.push({
+          x: cand.cx + cand.openingR * Math.cos(a),
+          y: cand.cy + cand.openingR * Math.sin(a),
+        });
+      }
+      waterlineDetections.push({
+        layerName, record, segs, poly,
+        bbox: [
+          cand.cx - cand.openingR, cand.cy - cand.openingR,
+          cand.cx + cand.openingR, cand.cy + cand.openingR,
+        ],
+      });
+      flags.push(
+        `waterline_detected: ${layerName} ${measured} ` +
+          `edge land ${fmt(edgeLand)} mm — flies ` +
+          `${record.level_count} constant-Z contour levels at ` +
+          `actual stepdown ${fmt(actualStepdown)} mm (wall ` +
+          `spacing ${fmt(wallSpacing)} mm) plus inner clearing ` +
+          `rings with the recorded ball-nose dia ` +
+          `${fmt(wlTool.dia)} mm from ${wlTool.source} before ` +
+          `the profile, steep wall surfaces preserved; raster ` +
+          `scallop ${record.raster_scallop_mm.toFixed(3)} mm on ` +
+          `the steep wall reduced to waterline scallop ` +
+          `${record.waterline_scallop_mm.toFixed(3)} mm ` +
+          `(reduction ${record.scallop_reduction_mm.toFixed(3)} mm)` +
+          (edge === "bottom"
+            ? `; bottom crater flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled fluting groove (v428flutinggroove,
   // pocket-floor v428pocketfloorfluting):
   // opt-in only (config fluting.fly=true; default off
@@ -15271,7 +15643,7 @@ async function classifySolid(
     }
     const flGroups = new Map<string, FlGroup>();
     for (const f of faces) {
-      if (f.kind !== "cylinder" || engravingFaces.has(f) || penciltraceFaces.has(f)) continue;
+      if (f.kind !== "cylinder" || engravingFaces.has(f) || penciltraceFaces.has(f) || waterlineFaces.has(f)) continue;
       const data = kernel.surfaceData(f.handle);
       if (data.kind !== "cylinder") continue;
       const ax = data.axis;
@@ -36239,6 +36611,15 @@ async function classifySolid(
         penciltraceVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Waterline crater opening (v428waterline): a top
+    // inner wire wholly within a flown crater opening
+    // disc is the crater opening, not a through slot.
+    if (waterlineDetections.length && poly.every((q) =>
+      waterlineDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        waterlineVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     // Fluting opening (v428flutinggroove): a top inner
     // wire lying wholly within a flown channel's width
     // of its centreline is the channel opening, not a
@@ -36412,6 +36793,16 @@ async function classifySolid(
       penciltraceDetections.some((det) =>
         det.record.edge === "bottom" &&
         penciltraceVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom waterline crater opening (v428waterline):
+    // a bottom inner wire wholly within a flown bottom
+    // crater opening disc is the crater opening, never
+    // a recovered through cut.
+    if (waterlineDetections.length && poly.every((q) =>
+      waterlineDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        waterlineVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     // Bottom fluting opening (v428flutinggroove): a
@@ -43765,6 +44156,47 @@ async function classifySolid(
     layer.est.loop_count = 1;
   }
 
+  // Waterline layers (v428waterline): opening circle
+  // + crater axis centre; the generator flies the
+  // recorded ball-nose constant-Z contour levels plus
+  // inner clearing rings at measured depth before the
+  // profile — a bottom layer mirrored in the side-B
+  // flip setup. Each crater is its own layer (the
+  // record carries the absolute axis centre).
+  for (const det of waterlineDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "waterline",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: rec.centre_mm,
+        diameter: pyRound(rec.opening_radius_mm * 2, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.opening_radius_mm * 2, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          waterline: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = [rec.centre_mm];
+    layer.est.loop_count = 1;
+  }
+
   // Fluting layers (v428flutinggroove): opening
   // capsule outline + start centre; the generator
   // flies the recorded core-box bit along the channel
@@ -46400,6 +46832,7 @@ export async function classifySolids(
     orringgrooveFly: opts.orringgrooveFly ?? config.orringgroove_fly ?? null,
     kerfbendFly: opts.kerfbendFly ?? config.kerfbend_fly ?? null,
     penciltraceFly: opts.penciltraceFly ?? config.penciltrace_fly ?? null,
+    waterlineFly: opts.waterlineFly ?? config.waterline_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

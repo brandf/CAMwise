@@ -636,6 +636,31 @@ export interface PenciltraceFlyConfig {
   raster_stepover_mm?: number;
 }
 
+/** Modeled waterline fly (v428waterline): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the steep crater reads as a v-carve
+ * tapered pocket / post-process taper, slope/levels/
+ * scallop unmeasured). fly=true asks the classifier
+ * to measure the modeled steep conical wall (centre/
+ * opening+floor radii/depth/wall angle/edge land)
+ * from the solid and fly constant-Z contour levels at
+ * a recorded stepdown before profile with a recorded
+ * ball-nose fitting the floor: name it here
+ * (ball_dia_mm) or record ball-noses in the tool crib
+ * (largest fitting). Optional stepdown_mm records the
+ * maximum Z stepdown (absent, ball dia/4); optional
+ * raster_stepover_mm records the raster stepover the
+ * raster-only scallop is measured against (absent,
+ * ball dia/2). Tool/stepdown/stepover data is NEVER
+ * invented; no matching tool names
+ * waterline_not_flown and census artifacts stand. */
+export interface WaterlineFlyConfig {
+  fly: boolean;
+  ball_dia_mm?: number;
+  stepdown_mm?: number;
+  raster_stepover_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1434,6 +1459,11 @@ export interface Preferences {
    * measures + traces with a config/crib ball-nose
    * fitting the fillet. */
   penciltrace?: PenciltraceFlyConfig | false;
+  /** Modeled waterline fly opt-in (v428waterline):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + waterlines
+   * with a config/crib ball-nose fitting the floor. */
+  waterline?: WaterlineFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1810,6 +1840,9 @@ export interface RunConfig {
    * (v428penciltrace), same shape as
    * Preferences.penciltrace. */
   penciltrace?: PenciltraceFlyConfig | false;
+  /** Modeled waterline fly opt-in (v428waterline),
+   * same shape as Preferences.waterline. */
+  waterline?: WaterlineFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2061,6 +2094,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   penciltrace_fly?: PenciltraceFlyConfig;
+  /** Modeled waterline fly (v428waterline): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default OFF. */
+  waterline_fly?: WaterlineFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

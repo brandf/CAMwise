@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, penciltraceTraceEndsMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, penciltraceTraceEndsMm, waterlineVoidContainsMm, waterlineSurfaceDepthMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3872,6 +3872,133 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `preserved in sim stock; raster leftover ` +
               `${rec.raster_leftover_mm} mm reduced to pencil ` +
               `leftover ${rec.pencil_leftover_mm} mm`;
+          }
+        } else if (op === "waterline") {
+          // Flown waterline crater (v428waterline): the
+          // intended crater volume is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded ball-nose
+          // is checked against the toolpaths, floor
+          // probes must read cleared to the crater floor
+          // (within the clearing scallop), wall probes
+          // must read the steep wall surface (within the
+          // waterline scallop), and land probes outside
+          // the opening must still read the opening face.
+          // A missing/hostile record or wrong tool
+          // (endmill/core-box substituted) fails by name.
+          const rec = jl.waterline;
+          const wlEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "ball-nose";
+          });
+          const tool = wlEntry ? tools.get(wlEntry.tool_id) : undefined;
+          if (jl.waterline_hostile || !rec) {
+            fail("waterline_record_missing",
+              `waterline layer ${jl.layer}: ${jl.waterline_hostile ?? "no usable est.waterline record"} — refusing to declare a guessed crater; re-plan from the STEP`);
+          } else if (!wlEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.ball_dia_mm) > 0.01) {
+            fail("waterline_tool_mismatch",
+              `layer ${jl.layer} waterline record names a ball dia ${rec.ball_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching ball-nose tool"} — the verifier checks the recorded tool, never a guessed one (endmill/core-box never substituted)`);
+          } else {
+            const zOpening = wlEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const rb = rec.ball_dia_mm / 2;
+            const floorScallop = rb - Math.sqrt(Math.max(0,
+              rb * rb - (rec.ball_dia_mm / 4) ** 2));
+            for (const [px, py] of [
+              rec.centre_mm,
+              [rec.centre_mm[0] + rec.floor_radius_mm / 2, rec.centre_mm[1]],
+              [rec.centre_mm[0], rec.centre_mm[1] - rec.floor_radius_mm / 2],
+            ] as [number, number][]) {
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (h > zFloor + tol + floorScallop) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected crater floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            for (const sign of [-1, 1]) {
+              const radius = (rec.opening_radius_mm + rec.floor_radius_mm) / 2;
+              const px = rec.centre_mm[0] + sign * radius;
+              const py = rec.centre_mm[1];
+              const want = zOpening -
+                waterlineSurfaceDepthMm(rec, radius);
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              // Steep wall: the scallop ridge protrudes
+              // normal to the wall, which at a fixed
+              // radius reads scallop*tan(phi) of height,
+              // and the probed grid cell centre sits up
+              // to ~pitch/2 radially from the probe
+              // point (pitch/2*tan(phi) more) — allowance,
+              // not a wall claim.
+              const tanPhi =
+                Math.tan(rec.wall_angle_deg * Math.PI / 180);
+              const cellAllowance = pitch * tanPhi * 0.75;
+              if (h > want + tol +
+                  rec.waterline_scallop_mm * tanPhi +
+                  cellAllowance) {
+                res.failed++;
+                if (h - want > res.worst_mm) {
+                  res.worst_mm = h - want;
+                }
+              }
+              const landR = rec.opening_radius_mm + 3;
+              const lx = rec.centre_mm[0] + sign * landR;
+              const lh = heightAt(grid, lx, py);
+              res.probes++;
+              if (lh < zOpening - tol) {
+                res.failed++;
+                if (zOpening - lh > res.worst_mm) {
+                  res.worst_mm = zOpening - lh;
+                }
+              }
+            }
+            // Intended floor F: crater surface inside
+            // the declared opening disc (exactly the
+            // validated record, never the moves) — a
+            // contour cutting the wall/land reads gouge.
+            {
+              const ext = rec.ball_dia_mm / 2 + 4;
+              const minX = rec.centre_mm[0] - rec.opening_radius_mm;
+              const maxX = rec.centre_mm[0] + rec.opening_radius_mm;
+              const minY = rec.centre_mm[1] - rec.opening_radius_mm;
+              const maxY = rec.centre_mm[1] + rec.opening_radius_mm;
+              const i0 = Math.max(0, Math.floor(
+                (minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!waterlineVoidContainsMm(rec, gx, gy)) continue;
+                  const radius = Math.hypot(
+                    gx - rec.centre_mm[0], gy - rec.centre_mm[1]);
+                  const want = zOpening -
+                    waterlineSurfaceDepthMm(rec, radius);
+                  const idx = j * grid.nx + i;
+                  if (want < F[idx]!) F[idx] = want;
+                }
+              }
+            }
+            res.note =
+              `waterline: crater centre ` +
+              `(${rec.centre_mm[0]},${rec.centre_mm[1]}) opening ` +
+              `radius ${rec.opening_radius_mm} mm floor radius ` +
+              `${rec.floor_radius_mm} mm depth ${rec.depth_mm} ` +
+              `mm wall angle ${rec.wall_angle_deg} deg declared ` +
+              `exactly from the validated record; steep wall/` +
+              `floor/lands preserved in sim stock; raster ` +
+              `scallop ${rec.raster_scallop_mm} mm reduced to ` +
+              `waterline scallop ${rec.waterline_scallop_mm} mm`;
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

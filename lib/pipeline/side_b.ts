@@ -115,6 +115,8 @@ import {
   validateKerfBendRecord,
   validatePencilTraceRecord,
   penciltraceRectDistanceMm,
+  validateWaterlineRecord,
+  waterlineDiscDistanceMm,
   foldvgrooveApexDistanceMm,
   ventslotCapsuleDistanceMm,
   validateOrringGrooveRecord,
@@ -556,6 +558,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.kerfbend?.edge === "bottom") ||
       (l.operation === "penciltrace" &&
         l.est?.penciltrace?.edge === "bottom") ||
+      (l.operation === "waterline" &&
+        l.est?.waterline?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -630,6 +634,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "kerfbend"
                     : l.operation === "penciltrace"
                       ? "penciltrace"
+                    : l.operation === "waterline"
+                      ? "waterline"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -751,6 +757,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom kerf-bend pattern with a router after the CNC cut (the pattern is never cut from side A, the skin would sever)"
             : kind === "penciltrace"
             ? "hand-finish the bottom valley contact line after the CNC cut (the valley is never traced from side A)"
+            : kind === "waterline"
+            ? "hand-finish the bottom steep wall after the CNC cut (the crater is never waterlined from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -2175,6 +2183,56 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "waterline") {
+        // Bottom waterline crater (v428waterline): the
+        // opening disc. A hostile record strips by
+        // name — never a guessed crater. Registration/
+        // tab rules mirror the penciltrace branch; the
+        // measured edge land keeps the tab bridge.
+        const checked = validateWaterlineRecord(l.est?.waterline);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the waterline record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed crater; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.opening_radius_mm;
+        extentFrom = "the crater centre (opening disc)";
+        hole = sheet.registration_holes.find((h) =>
+          waterlineDiscDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `a waterline crater opening radius ` +
+            `${fmt(rec.opening_radius_mm)} mm and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that opening — the ` +
+            "contour levels would cut into the dowel datum";
+        }
+        const tabThicksWl = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessWl = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (tabThicksWl.length && thicknessWl !== undefined &&
+            rec.depth_mm >=
+              thicknessWl - Math.min(...tabThicksWl) - 1e-9 &&
+            rec.edge_land_mm < 0.5) {
+          tabWhy =
+            `waterline crater depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksWl))} mm tab band and the crater opening ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "pocketscrew") {
         // Bottom pocket-screw (v428pocketscrew): the
         // stepped slot outline. A hostile record strips
@@ -3398,6 +3456,20 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "valley surfaces preserved; raster leftover " +
             `${rec.raster_leftover_mm.toFixed(3)} mm reduced to ` +
             `pencil leftover ${rec.pencil_leftover_mm.toFixed(3)} mm`,
+        );
+      } else if (kind === "waterline") {
+        const rec = l.est.waterline!;
+        flagOnce(
+          `[${l.part}] SIDE-B WATERLINE FLOWN: bottom steep-wall ` +
+            `crater centre (${fmt(rec.centre_mm[0])},${fmt(rec.centre_mm[1])}) ` +
+            `opening radius ${fmt(rec.opening_radius_mm)} mm floor ` +
+            `radius ${fmt(rec.floor_radius_mm)} mm depth ` +
+            `${fmt(rec.depth_mm)} mm wall angle ` +
+            `${fmt(rec.wall_angle_deg)} deg flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "steep wall surfaces preserved; raster scallop " +
+            `${rec.raster_scallop_mm.toFixed(3)} mm reduced to ` +
+            `waterline scallop ${rec.waterline_scallop_mm.toFixed(3)} mm`,
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -5171,7 +5243,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

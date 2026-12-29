@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -809,6 +809,7 @@ const ORRINGGROOVE_KEYS = new Set(["fly", "dia_mm", "ring_cross_section_mm", "ri
 const KERFBEND_KEYS = new Set(["fly", "dia_mm", "bend_radius_mm", "bend_angle_deg"]);
 const COMMONLINE_KEYS = new Set(["fly", "dia_mm"]);
 const PENCILTRACE_KEYS = new Set(["fly", "ball_dia_mm", "raster_stepover_mm"]);
+const WATERLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepdown_mm", "raster_stepover_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2278,6 +2279,38 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "waterline") {
+      // Modeled waterline fly (v428waterline): opt-in
+      // only, sibling of penciltrace. false = off; an
+      // object must name fly true/false; a config tool
+      // names ball_dia_mm, the contour levels name
+      // stepdown_mm and the raster names
+      // raster_stepover_mm (tool/stepdown/stepover data
+      // never invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: waterline_invalid: 'waterline' must be false or an object {fly, ball_dia_mm?, stepdown_mm?, raster_stepover_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, WATERLINE_KEYS, new Set(["fly"]), `${where}: waterline`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: waterline_fly_invalid: 'waterline.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["ball_dia_mm", "stepdown_mm", "raster_stepover_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: waterline_tool_invalid: 'waterline.${k}' must be a number in (0, 1000] (the recorded ${k === "ball_dia_mm" ? "ball-nose diameter" : k === "stepdown_mm" ? "Z stepdown" : "raster stepover"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "ogee") {
       // Modeled ogee edge fly (v428ogeeedge): opt-in
       // only, sibling of fluting. false = off; an object
@@ -3225,6 +3258,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["penciltrace"] !== undefined) {
     config.penciltrace = validated["penciltrace"] as RunConfig["penciltrace"];
   }
+  if (validated["waterline"] !== undefined) {
+    config.waterline = validated["waterline"] as RunConfig["waterline"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3883,6 +3919,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.penciltrace.fly
   ) {
     base.penciltrace_fly = { ...prefs.penciltrace };
+  }
+  // Modeled waterline fly (v428waterline): same
+  // opt-in resolution as penciltrace — config file
+  // wins over preferences, absent carries no key.
+  const fileWaterline = file?.waterline;
+  if (fileWaterline !== undefined) {
+    if (fileWaterline !== false && fileWaterline.fly) {
+      base.waterline_fly = { ...fileWaterline };
+    }
+  } else if (
+    prefs?.waterline !== undefined &&
+    prefs.waterline !== false &&
+    prefs.waterline.fly
+  ) {
+    base.waterline_fly = { ...prefs.waterline };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

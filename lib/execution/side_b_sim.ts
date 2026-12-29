@@ -442,6 +442,17 @@ function mirrorPenciltraceBack(
   };
 }
 
+function mirrorWaterlineBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["waterline"] {
+  if (!l.waterline) return l.waterline;
+  return {
+    ...l.waterline,
+    centre_mm: mirrorPoint(
+      sheet, l.waterline.centre_mm[0], l.waterline.centre_mm[1]),
+  };
+}
+
 function mirrorOrringgrooveBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["orringgroove"] {
@@ -1607,6 +1618,7 @@ function verifySideBSimFrame(
           orringgroove: mirrorOrringgrooveBack(l, sheet),
           kerfbend: mirrorKerfbendBack(l, sheet),
           penciltrace: mirrorPenciltraceBack(l, sheet),
+          waterline: mirrorWaterlineBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1655,6 +1667,7 @@ function verifySideBSimFrame(
           orringgroove: mirrorOrringgrooveBack(l, sheet),
           kerfbend: mirrorKerfbendBack(l, sheet),
           penciltrace: mirrorPenciltraceBack(l, sheet),
+          waterline: mirrorWaterlineBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
