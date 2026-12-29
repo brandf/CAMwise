@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateOnionSkinRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord, OnionSkinRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -1644,6 +1644,126 @@ function buildReamerFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part
     `${rec.drill_dia_mm} mm leaves radial stock ` +
     `${rec.radial_stock_mm} mm, recorded reamer dia ` +
     `${rec.reamer_dia_mm} mm finishes to final dia` +
+    (rec.edge === "bottom" ? ", side-B bottom hole in the flipped frame" : ""));
+  return entry;
+}
+
+
+// Rigid tapping (v428rigidtapping): one synchronized
+// tap cycle per hole centre, after its tap drill,
+// with the recorded tap only — a tool substitution,
+// hostile record, feed/spindle desync, or
+// clamp/neighbour in the major disc refuses by name.
+// The tap feeds at pitch x spindle to the measured
+// reversal depth (thread depth + one pitch) and
+// reverses out on the same axis at the same feed;
+// tap dia == major, so the cycle forms the thread in
+// the tap-drill wall, never widening past the major.
+function buildRigidTapping(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, ctx?: ChamferCollisionCtx, drillLayer?: JobLayer): ToolpathEntry {
+  const zTop = part.top_z;
+  const centres = (layer.centres ?? []).map(([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x || a.y - b.y);
+  if (!centres.length) fail("no_hole_centres", `rigidtapping layer ${layer.layer} has no centres in job.json`);
+  const checked = validateRigidTappingRecord(
+    (layer.est as { rigidtapping?: unknown } | undefined)?.rigidtapping);
+  if ("error" in checked) {
+    fail("rigidtapping_record_missing",
+      `rigidtapping layer ${layer.layer} carries no usable est.rigidtapping record (${checked.error}) — refusing to guess the tap cycle; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (plan.kind !== "tap" || tool.kind !== "tap" ||
+      Math.abs(tool.dia_mm - rec.tap_dia_mm) > 0.05 ||
+      typeof tool.pitch_mm !== "number" ||
+      Math.abs(tool.pitch_mm - rec.tap_pitch_mm) > 0.01 ||
+      typeof tool.reach_mm !== "number" ||
+      tool.reach_mm < rec.reversal_depth_mm - 0.01) {
+    fail("rigidtapping_tool_mismatch",
+      `rigidtapping layer ${layer.layer} was classified for a recorded tap dia ${rec.tap_dia_mm} mm pitch ${rec.tap_pitch_mm} mm reach ${rec.tap_reach_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm pitch ${tool.pitch_mm} mm reach ${tool.reach_mm} mm — an endmill/thread-mill/drill is never substituted`);
+  }
+  if (tool.spindle_rpm !== rec.spindle_rpm ||
+      Math.abs(tool.feed_mm_s * 60 - rec.feed_mm_min) > 1 ||
+      Math.abs(tool.plunge_mm_s * 60 - rec.feed_mm_min) > 1) {
+    fail("rigidtapping_feed_desync",
+      `rigidtapping layer ${layer.layer}: plan feed/plunge/spindle ${tool.feed_mm_s}/${tool.plunge_mm_s} mm/s at ${tool.spindle_rpm} rpm is not the synchronized feed ${rec.feed_mm_min} mm/min = pitch ${rec.pitch_mm} mm x spindle ${rec.spindle_rpm} rpm — feed/pitch sync broken, the tap would tear the thread; re-plan from the STEP`);
+  }
+  if (Math.abs((layer.diameter ?? 0) - rec.major_dia_mm) > 0.05 ||
+      Math.abs(layer.start_depth - rec.start_depth_mm) > 0.05 ||
+      Math.abs(layer.cut_depth - rec.reversal_depth_mm) > 0.05) {
+    fail("rigidtapping_record_mismatch",
+      `rigidtapping layer ${layer.layer}: dia/start/cut ${layer.diameter}/${layer.start_depth}/${layer.cut_depth} mm do not match the record major/start/reversal ${rec.major_dia_mm}/${rec.start_depth_mm}/${rec.reversal_depth_mm} mm — refusing to fly a guessed tap cycle; re-plan from the STEP`);
+  }
+  if (centres.length !== rec.centres_mm.length) {
+    fail("rigidtapping_centres_mismatch",
+      `rigidtapping layer ${layer.layer} carries ${centres.length} centres but the record measured ${rec.centres_mm.length} — refusing to guess which holes tap`);
+  }
+  if (rec.edge === "top") {
+    const want = [...rec.centres_mm]
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (centres.some((c, i) =>
+      Math.abs(c.x - want[i]![0]) > 0.05 ||
+      Math.abs(c.y - want[i]![1]) > 0.05)) {
+      fail("rigidtapping_centres_mismatch",
+        `rigidtapping layer ${layer.layer} centres do not match the record centres ${JSON.stringify(rec.centres_mm)} — re-plan from the STEP`);
+    }
+  }
+  if (!drillLayer ||
+      Math.abs((drillLayer.diameter ?? 0) - rec.hole_dia_mm) > 0.05 ||
+      Math.abs(drillLayer.cut_depth - rec.hole_depth_mm) > 0.05 ||
+      Math.abs(drillLayer.start_depth - rec.start_depth_mm) > 0.05) {
+    fail("rigidtapping_record_mismatch",
+      `rigidtapping layer ${layer.layer} record tap-drill dia/depth/start ${rec.hole_dia_mm}/${rec.hole_depth_mm}/${rec.start_depth_mm} matches no tap-drill layer at its centres — the tap forms no measured thread; re-plan from the STEP`);
+  }
+  const holeBottomZ = zTop - rec.start_depth_mm - rec.hole_depth_mm;
+  if (rec.through && holeBottomZ > 0.05) {
+    fail("rigidtapping_record_mismatch",
+      `rigidtapping layer ${layer.layer}: record says through but the hole bottom Z ${r3(holeBottomZ)} stands above the part bottom — re-plan from the STEP`);
+  }
+  if (!rec.through && rec.edge === "top" && holeBottomZ < -0.05) {
+    fail("rigidtapping_record_mismatch",
+      `rigidtapping layer ${layer.layer}: record says blind but the hole bottom Z ${r3(holeBottomZ)} passes the part bottom — re-plan from the STEP`);
+  }
+  const majorR = rec.major_dia_mm / 2;
+  for (const c of centres) {
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        Math.hypot(pt.x - c.x, pt.y - c.y) < majorR)) {
+        fail("rigidtapping_neighbour_collision",
+          `rigidtapping layer ${layer.layer}: neighbour part ${ko.name} stands inside the major disc dia ${rec.major_dia_mm} mm at (${c.x},${c.y}) — move the parts apart or hand tap`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      if (Math.abs(cl.x - c.x) <= cl.w / 2 + majorR &&
+          Math.abs(cl.y - c.y) <= cl.d / 2 + majorR) {
+        fail("rigidtapping_clamp_collision",
+          `rigidtapping layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the hole at (${c.x},${c.y}) — move the clamp in guides or hand tap`);
+      }
+    }
+  }
+  const openingZ = zTop - rec.start_depth_mm;
+  const reversalZ = openingZ - rec.reversal_depth_mm;
+  const entry: ToolpathEntry = {
+    operation: "rigidtapping", layer: layer.layer, tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "rough", stepdown_index: null }, z_mm: r3(reversalZ), z_top_mm: r3(openingZ), z_bottom_mm: r3(reversalZ),
+    tabs: null, moves: [], skipped: [], notes: [],
+  };
+  for (const c of centres) {
+    entry.moves.push(mvRapid(c.x, c.y, clearanceZ));
+    // Synchronized feed in to the measured reversal,
+    // then reverse out on the same axis at the same
+    // feed (spindle reversal at the reversal depth).
+    entry.moves.push(mvFeed(c.x, c.y, reversalZ));
+    entry.moves.push(mvFeed(c.x, c.y, openingZ + 2));
+    entry.moves.push(mvRapid(c.x, c.y, clearanceZ));
+  }
+  entry.notes.push(
+    `rigidtapping rigid tap cycle after tap drill: ${rec.thread} ` +
+    `thread depth ${rec.thread_depth_mm} mm in hole dia ` +
+    `${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, feed ` +
+    `${rec.feed_mm_min} mm/min = pitch ${rec.pitch_mm} mm x spindle ` +
+    `${rec.spindle_rpm} rpm, measured reversal at depth ` +
+    `${rec.reversal_depth_mm} mm, recorded tap dia ` +
+    `${rec.tap_dia_mm} mm pitch ${rec.tap_pitch_mm} mm reach ` +
+    `${rec.tap_reach_mm} mm` +
     (rec.edge === "bottom" ? ", side-B bottom hole in the flipped frame" : ""));
   return entry;
 }
@@ -16584,6 +16704,20 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           "side-B bottom reamer finish in the flipped frame at the mirrored centre, after the side-B undersize drill",
         );
       }
+      else if (jl.side === "bottom" && pl.operation === "rigidtapping" && sheet) {
+        const rigidLayer: JobLayer = {
+          ...jl,
+          centres: (jl.centres ?? []).map(([x, y]) => mirrorPoint(sheet, x, y)),
+        };
+        made = [buildRigidTapping(rigidLayer, pl, tool, bPart, clearanceZ, undefined,
+          layers.find((q) => q.operation === "drill" && q.side === "bottom" &&
+            (q.centres ?? []).some(([x, y]) =>
+              (jl.centres ?? []).some(([cx, cy]) =>
+                Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05))))];
+        made[0]!.notes.push(
+          "side-B bottom rigid tapping in the flipped frame at the mirrored centre, after the side-B tap drill",
+        );
+      }
       else if (jl.side === "bottom" && pl.operation === "drill" && sheet) {
         const drillLayer: JobLayer = {
           ...jl,
@@ -16642,6 +16776,29 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }),
         };
         made = [buildReamerFinish(jl, pl, tool, part, clearanceZ, reamerCtx,
+          layers.find((q) => q.operation === "drill" && q.side !== "bottom" &&
+            (q.centres ?? []).some(([x, y]) =>
+              (jl.centres ?? []).some(([cx, cy]) =>
+                Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05))))];
+      }
+      else if (pl.operation === "rigidtapping") {
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const rigidCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts.map((ko) => ({
+            name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts),
+          })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
+        made = [buildRigidTapping(jl, pl, tool, part, clearanceZ, rigidCtx,
           layers.find((q) => q.operation === "drill" && q.side !== "bottom" &&
             (q.centres ?? []).some(([x, y]) =>
               (jl.centres ?? []).some(([cx, cy]) =>

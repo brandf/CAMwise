@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish", "onionskin",
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish", "rigidtapping", "onionskin",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -814,6 +814,7 @@ const FLOWLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepover_mm", "raster_step
 const PECKDRILL_KEYS = new Set(["fly", "dia_mm", "peck_increment_mm", "retract_mm"]);
 const SPOTDRILL_KEYS = new Set(["fly", "dia_mm", "angle_deg", "spot_dia_mm"]);
 const REAMERFINISH_KEYS = new Set(["fly", "dia_mm", "drill_dia_mm", "stock_mm"]);
+const RIGIDTAPPING_KEYS = new Set(["fly", "thread", "tap_dia_mm", "tap_pitch_mm", "tap_reach_mm", "spindle_rpm", "thread_depth_mm", "hole_tolerance_mm"]);
 const HELICALBORE_KEYS = new Set(["fly", "dia_mm", "pitch_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
@@ -2162,6 +2163,74 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
                 `${where}: reamerfinish_tool_invalid: 'reamerfinish.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "reamer diameter" : k === "drill_dia_mm" ? "undersize drill diameter" : "radial stock allowance"}), got ${JSON.stringify(t)}`,
               );
             }
+          }
+        }
+      }
+      out[key] = value;
+    } else if (key === "rigidtapping") {
+      // Rigid tapping fly (v428rigidtapping): opt-in
+      // only, sibling of reamerfinish/thread_milling.
+      // false = off; an object must name fly true/false
+      // and the metric thread spec (pitch always
+      // named); a config tap names dia + pitch + reach
+      // together (a half-named tap invents tool data);
+      // spindle_rpm is the recorded synchronized speed
+      // (feed = pitch x spindle, never a table).
+      // Hostile values refuse by name, never clamped.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: rigidtapping_invalid: 'rigidtapping' must be false or an object {fly, thread, tap_dia_mm?, tap_pitch_mm?, tap_reach_mm?, spindle_rpm?, thread_depth_mm?, hole_tolerance_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, RIGIDTAPPING_KEYS, new Set(["fly", "thread"]), `${where}: rigidtapping`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: rigidtapping_fly_invalid: 'rigidtapping.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if (parseThreadSpec(value["thread"]) === null) {
+          configFail(
+            `${where}: rigidtapping_thread_invalid: 'rigidtapping.thread' must be a metric thread spec "M<major>x<pitch>" (e.g. "M6x1.0", pitch always named), got ${JSON.stringify(value["thread"])}`,
+          );
+        }
+        const tapKeys = ["tap_dia_mm", "tap_pitch_mm", "tap_reach_mm"]
+          .filter((k) => k in value);
+        if (tapKeys.length !== 0 && tapKeys.length !== 3) {
+          configFail(
+            `${where}: rigidtapping_tool_incomplete: 'rigidtapping.tap_dia_mm', 'tap_pitch_mm' and 'tap_reach_mm' must be named together (a half-named tap would invent tool data)`,
+          );
+        }
+        for (const k of tapKeys) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: rigidtapping_tool_invalid: 'rigidtapping.${k}' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("spindle_rpm" in value) {
+          const t = value["spindle_rpm"];
+          if (!isNum(t) || t <= 0 || t > 100000) {
+            configFail(
+              `${where}: rigidtapping_spindle_invalid: 'rigidtapping.spindle_rpm' must be a number in (0, 100000] (the recorded synchronized spindle speed), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("thread_depth_mm" in value) {
+          const t = value["thread_depth_mm"];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: rigidtapping_depth_invalid: 'rigidtapping.thread_depth_mm' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("hole_tolerance_mm" in value) {
+          const t = value["hole_tolerance_mm"];
+          if (!isNum(t) || t < 0 || t > 0.5) {
+            configFail(
+              `${where}: rigidtapping_hole_tolerance_invalid: 'rigidtapping.hole_tolerance_mm' must be a number in [0, 0.5], got ${JSON.stringify(t)}`,
+            );
           }
         }
       }
@@ -3645,6 +3714,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["reamerfinish"] !== undefined) {
     config.reamerfinish = validated["reamerfinish"] as RunConfig["reamerfinish"];
   }
+  if (validated["rigidtapping"] !== undefined) {
+    config.rigidtapping = validated["rigidtapping"] as RunConfig["rigidtapping"];
+  }
   if (validated["helicalbore"] !== undefined) {
     config.helicalbore = validated["helicalbore"] as RunConfig["helicalbore"];
   }
@@ -4399,6 +4471,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.reamerfinish.fly
   ) {
     base.reamerfinish_fly = { ...prefs.reamerfinish };
+  }
+  // Rigid tapping fly (v428rigidtapping): same
+  // opt-in resolution as reamerfinish — config file
+  // wins over preferences, absent carries no key.
+  const fileRigidtapping = file?.rigidtapping;
+  if (fileRigidtapping !== undefined) {
+    if (fileRigidtapping !== false && fileRigidtapping.fly) {
+      base.rigidtapping_fly = { ...fileRigidtapping };
+    }
+  } else if (
+    prefs?.rigidtapping !== undefined &&
+    prefs.rigidtapping !== false &&
+    prefs.rigidtapping.fly
+  ) {
+    base.rigidtapping_fly = { ...prefs.rigidtapping };
   }
   // Helical bore fly (v428helicalbore): same opt-in
   // resolution as peckdrill — config file wins over

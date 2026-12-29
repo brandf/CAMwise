@@ -5087,6 +5087,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       const reamerLayerName = f.reamerfinish
         ? x.layerName.replace("_DRILL_", "_REAMERFINISH_")
         : undefined;
+      const rigidLayerName = f.rigidtapping
+        ? x.layerName.replace("_DRILL_", "_RIGIDTAPPING_")
+        : undefined;
       newLayers.push({
         layer: x.layerName,
         part: x.part,
@@ -5128,6 +5131,26 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           est: {
             depth_mm: r3(f.reamerfinish.hole_depth_mm),
             reamerfinish: f.reamerfinish,
+          },
+          side: "bottom",
+        });
+      }
+      if (f.rigidtapping && rigidLayerName) {
+        // Rigid tapping (v428rigidtapping): the side-B
+        // tap layer flies after its tap drill.
+        newLayers.push({
+          layer: rigidLayerName,
+          part: x.part,
+          operation: "rigidtapping",
+          start_depth: r3(f.rigidtapping.start_depth_mm),
+          cut_depth: r3(f.rigidtapping.reversal_depth_mm),
+          segment_count: 1,
+          centres: f.centre_mm ? [f.centre_mm] : [],
+          diameter: f.rigidtapping.major_dia_mm,
+          depends_on: x.layerName,
+          est: {
+            depth_mm: r3(f.rigidtapping.reversal_depth_mm),
+            rigidtapping: f.rigidtapping,
           },
           side: "bottom",
         });
@@ -5520,7 +5543,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           }
           picked = { tool, kind: "bore" };
         }
-        if ((f.peckdrill || f.reamerfinish) &&
+        if ((f.peckdrill || f.reamerfinish || f.rigidtapping) &&
             picked?.kind !== "drill") {
           const base = [...plan.tools]
             .sort((a, b) => a.dia_mm - b.dia_mm)[0];
@@ -5679,6 +5702,65 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `stock ${rec.radial_stock_mm} mm, recorded reamer dia ` +
               `${rec.reamer_dia_mm} mm; side-B bottom hole in the ` +
               `flipped frame`,
+            side: "B",
+          });
+        }
+        if (f.rigidtapping) {
+          // Rigid tapping (v428rigidtapping): recorded
+          // tap only — add it to the plan if absent
+          // (clone holder/stepdown from the smallest
+          // plan tool, like the reamer path; feed/
+          // plunge/spindle from the record exactly,
+          // feed = pitch x spindle); never an
+          // endmill/thread-mill. Added after the tap
+          // drill so tool grouping keeps drill ahead.
+          const rec = f.rigidtapping;
+          const tapId = `TAP${fmt(rec.tap_dia_mm)}P${fmt(rec.tap_pitch_mm)}`;
+          let tapTool = plan.tools.find((t) => t.id === tapId);
+          if (!tapTool) {
+            const base = [...plan.tools]
+              .sort((a, b) => a.dia_mm - b.dia_mm)[0];
+            if (!base) continue;
+            const feed = Math.round((rec.feed_mm_min / 60) * 10000) / 10000;
+            tapTool = {
+              ...base,
+              id: tapId,
+              kind: "tap" as const,
+              dia_mm: rec.tap_dia_mm,
+              pitch_mm: rec.tap_pitch_mm,
+              reach_mm: rec.tap_reach_mm,
+              name: `Tap ${fmt(rec.tap_dia_mm)} mm P${fmt(rec.tap_pitch_mm)}`,
+              feed_mm_s: feed,
+              plunge_mm_s: feed,
+              spindle_rpm: rec.spindle_rpm,
+              stepover_mm: 0,
+            };
+            delete (tapTool as { peck?: boolean }).peck;
+            delete (tapTool as { angle_deg?: number }).angle_deg;
+            delete (tapTool as { flute?: unknown }).flute;
+            delete (tapTool as { corner_radius_mm?: unknown }).corner_radius_mm;
+            delete (tapTool as { radius_mm?: unknown }).radius_mm;
+            plan.tools.push(tapTool);
+          }
+          added.push({
+            layer: x.layerName.replace("_DRILL_", "_RIGIDTAPPING_"),
+            operation: "rigidtapping",
+            kind: "tap",
+            tool_id: tapTool.id,
+            seconds: r1(
+              2 * rec.reversal_depth_mm /
+                Math.max(tapTool.plunge_mm_s, 0.1) + 1),
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `rigidtapping side-B rigid tap cycle after tap drill: ` +
+              `${rec.thread} thread depth ${rec.thread_depth_mm} mm, ` +
+              `feed ${rec.feed_mm_min} mm/min = pitch ${rec.pitch_mm} mm x ` +
+              `spindle ${rec.spindle_rpm} rpm, measured reversal at ` +
+              `depth ${rec.reversal_depth_mm} mm, recorded tap dia ` +
+              `${rec.tap_dia_mm} mm pitch ${rec.tap_pitch_mm} mm; ` +
+              `side-B bottom hole in the flipped frame`,
             side: "B",
           });
         }

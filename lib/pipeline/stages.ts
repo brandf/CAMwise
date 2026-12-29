@@ -2509,6 +2509,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.rigidtapping !== undefined) {
+            // Rigid tapping record centres
+            // (v428rigidtapping) move with the census.
+            f.rigidtapping = {
+              ...f.rigidtapping,
+              centres_mm: f.rigidtapping.centres_mm.map(([x, y]) => {
+                const [mx, my] = pt(x, y);
+                return [pyRound(mx, 3), pyRound(my, 3)] as [number, number];
+              }),
+            };
+          }
           if (f.helicalbore !== undefined) {
             // Helical bore record centres
             // (v428helicalbore) move with the census.
@@ -3271,6 +3282,26 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ...L.est,
               reamerfinish: {
                 ...rf,
+                centres_mm: centres.map(([x, y]: [number, number]) => {
+                  const [mx, my] = pt(x, y);
+                  return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.rigidtapping !== undefined) {
+          const rt = L.est.rigidtapping as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const centres = rt.centres_mm;
+          if (Array.isArray(centres) && centres.length >= 1 &&
+              centres.every(finitePair)) {
+            L.est = {
+              ...L.est,
+              rigidtapping: {
+                ...rt,
                 centres_mm: centres.map(([x, y]: [number, number]) => {
                   const [mx, my] = pt(x, y);
                   return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];

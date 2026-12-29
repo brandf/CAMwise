@@ -133,13 +133,15 @@ export interface ToolCribEntry {
    * dia_mm is the major diameter and must exceed
    * 2*radius_mm). */
   radius_mm?: number | null;
-  /** Thread-mill tooth pitch (v428threadmilling,
-   * required for kind thread-mill, must match the
-   * P<pitch> in the TM id). */
+  /** Thread-mill tooth pitch / tap pitch
+   * (v428threadmilling, v428rigidtapping; required
+   * for kinds thread-mill/tap, must match the
+   * P<pitch> in the TM/TAP id). */
   pitch_mm?: number | null;
-  /** Thread-mill reach, tip to holder face
-   * (v428threadmilling, required for kind
-   * thread-mill — reach is never invented). */
+  /** Thread-mill/tap reach, tip to holder face
+   * (v428threadmilling, v428rigidtapping; required
+   * for kinds thread-mill/tap — reach is never
+   * invented). */
   reach_mm?: number | null;
   /** T-slot/keyhole neck diameter (v428keyholeslot,
    * required for kind t-slot, must match the N<neck>
@@ -385,6 +387,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^VB(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "v-bit", param: "angle_deg" },
   { re: /^SD(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "spot-drill", param: "angle_deg" },
   { re: /^RM(\d+\.\d+)$/, kind: "reamer" },
+  { re: /^TAP(\d+\.\d+)P(\d+\.\d+)$/, kind: "tap", param: "pitch_mm" },
   { re: /^RB(\d+\.\d+)R(\d+\.\d+)$/, kind: "radius-bit", param: "radius_mm" },
   { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
   { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
@@ -446,7 +449,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), SD<angle>-<dia> (spot-drill), RM<dia> (reamer), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove) or FJ<dia>W<width>H<height> (fingerjoint) or HL<dia>W<width>H<height> (halflap) or RA<dia>W<width>H<height> (rabbet) or MT<dia>W<width>H<height> (bridle), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), SD<angle>-<dia> (spot-drill), RM<dia> (reamer), TAP<dia>P<pitch> (tap), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove) or FJ<dia>W<width>H<height> (fingerjoint) or HL<dia>W<width>H<height> (halflap) or RA<dia>W<width>H<height> (rabbet) or MT<dia>W<width>H<height> (bridle), e.g. EM6.35`,
   );
 }
 
@@ -567,10 +570,10 @@ export function validateToolCribEntry(
   } else if (expectedKind !== "cove" && "radius_mm" in entry && entry["radius_mm"] !== null && entry["radius_mm"] !== undefined) {
     fail(`${where}: tool ${toolId}: 'radius_mm' is a radius-bit/cove property — a ${expectedKind} has no form radius`);
   }
-  if (expectedKind === "thread-mill") {
+  if (expectedKind === "thread-mill" || expectedKind === "tap") {
     const reach = entry["reach_mm"];
     if (!(isNum(reach) && reach > 0)) {
-      fail(`${where}: tool ${toolId}: 'reach_mm' is required for a thread-mill crib entry (tip to holder face — reach is never invented)`);
+      fail(`${where}: tool ${toolId}: 'reach_mm' is required for a ${expectedKind} crib entry (tip to holder face — reach is never invented)`);
     }
   } else {
     // Fingerjoint pitch_mm is the band pitch
@@ -578,7 +581,7 @@ export function validateToolCribEntry(
     for (const k of ["pitch_mm", "reach_mm"] as const) {
       if (k === "pitch_mm" && expectedKind === "fingerjoint") continue;
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
-        fail(`${where}: tool ${toolId}: '${k}' is a thread-mill property — a ${expectedKind} has no thread pitch/reach`);
+        fail(`${where}: tool ${toolId}: '${k}' is a thread-mill/tap property — a ${expectedKind} has no thread pitch/reach`);
       }
     }
   }

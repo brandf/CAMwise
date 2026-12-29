@@ -94,7 +94,7 @@ import {
   type BridleEdgeRecord,
 } from "./bridle_edge.ts";
 
-export type ToolProfileKind = "flat" | "reamer" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+export type ToolProfileKind = "flat" | "reamer" | "tap" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -149,7 +149,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "spot-drill" | "reamer" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "spot-drill" | "reamer" | "tap" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -1579,6 +1579,31 @@ export function makeReamer(diameterMm: number): ToolProfile {
   };
 }
 
+/** Tap (v428rigidtapping): rigid-tapping tool — in
+ * the dexel model its envelope is the flat disc of
+ * its major diameter at the tip plane (the thread
+ * form itself is declared by the rigidtapping record,
+ * not the profile). Kind stays distinct so the sim
+ * matches the recorded tap, never an endmill/
+ * thread-mill/drill substituted for it. */
+export function makeTap(diameterMm: number): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  return {
+    kind: "tap",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(_z: number): number {
+      return R;
+    },
+    heightAt(_r: number): number {
+      return 0;
+    },
+  };
+}
+
 export function makeVBit(angleDeg: number, diameterMm: number): ToolProfile {
   if (typeof angleDeg !== "number" || !Number.isFinite(angleDeg) || angleDeg <= 0 || angleDeg >= 180) {
     throw new CamwiseError("tool_invalid", `V-bit included angle must be in (0, 180) degrees (got ${angleDeg})`);
@@ -2502,6 +2527,12 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
       // envelope, distinct kind so an endmill/drill is
       // never silently substituted.
       return makeReamer(dia);
+    }
+    case "tap": {
+      // Tap (v428rigidtapping): major-disc envelope,
+      // distinct kind so an endmill/thread-mill/drill
+      // is never silently substituted.
+      return makeTap(dia);
     }
     case "bull-nose": {
       if (typeof tool.corner_radius_mm !== "number") {

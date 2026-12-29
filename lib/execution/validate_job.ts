@@ -39,7 +39,7 @@ import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 import { validateFlipProbeConfig, validateStockProbeConfig } from "../model/index.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer", "countersink", "roundover", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "commonline", "foldvgroove", "rabbet", "spotdrill", "reamerfinish" ] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer", "countersink", "roundover", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "commonline", "foldvgroove", "rabbet", "spotdrill", "reamerfinish", "rigidtapping" ] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
 // the validator must accept every reason the generator can emit,
 // or a job that hits one fails validation. "orphan_island",
@@ -377,7 +377,7 @@ function validateToolpaths(
     if (!isObj(passObj) || (passObj.kind !== "rough" && passObj.kind !== "finish")) {
       fail(`${where}.pass`, `pass is ${JSON.stringify(passObj)}, expected {kind: "rough"|"finish", stepdown_index: int|null}`); opBad = true;
     } else {
-      const isDrillBore = entry.operation === "drill" || entry.operation === "bore" || entry.operation === "spotdrill" || entry.operation === "reamerfinish";
+      const isDrillBore = entry.operation === "drill" || entry.operation === "bore" || entry.operation === "spotdrill" || entry.operation === "reamerfinish" || entry.operation === "rigidtapping";
       const stepNull = passObj.stepdown_index === null;
       if (passObj.kind === "finish" && !stepNull) { fail(`${where}.pass`, `finish pass has stepdown_index ${JSON.stringify(passObj.stepdown_index)}, expected null`); opBad = true; }
       if (isDrillBore && !stepNull) { fail(`${where}.pass`, `drill/bore entry has stepdown_index ${JSON.stringify(passObj.stepdown_index)}, expected null`); opBad = true; }

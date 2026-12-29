@@ -53,6 +53,7 @@ import type { FlowlineRecord } from "./flowline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { SpotDrillRecord } from "./spot_drill.ts";
 import type { ReamerFinishRecord } from "./reamer_finish.ts";
+import type { RigidTappingRecord } from "./rigid_tapping.ts";
 import type { HelicalBoreRecord } from "./helical_bore.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { RampEntryRecord } from "./ramp_entry.ts";
@@ -170,6 +171,13 @@ export interface BottomFeature {
    * substituted. Absent elsewhere (generic bottom
    * drill byte-identical). */
   reamerfinish?: ReamerFinishRecord;
+  /** Rigid tapping (v428rigidtapping): present only
+   * where the opt-in classifier measured a tap-drill
+   * hole with a recorded tap — side-B rigid-taps the
+   * bottom hole after its tap drill, never an
+   * endmill/thread-mill substituted. Absent elsewhere
+   * (generic drill byte-identical). */
+  rigidtapping?: RigidTappingRecord;
   /** Helical bore (v428helicalbore): present only on
    * a bottom drill the opt-in classifier measured as
    * a precision bore (dia 12..20) with a recorded
@@ -445,7 +453,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "penciltrace" | "waterline" | "flowline" | "commonline" | "foldvgroove" | "bridle" | "spotdrill" | "reamerfinish";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "penciltrace" | "waterline" | "flowline" | "commonline" | "foldvgroove" | "bridle" | "spotdrill" | "reamerfinish" | "rigidtapping";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3177,6 +3185,13 @@ export interface LayerEstimate {
    * config/crib reamer (never invented, no
    * endmill/drill substitution). Absent elsewhere. */
   reamerfinish?: ReamerFinishRecord;
+  /** Rigid tapping (v428rigidtapping): present only
+   * where the opt-in classifier measured a tap-drill
+   * hole with a recorded tap — side-B rigid-taps the
+   * bottom hole after its tap drill, never an
+   * endmill/thread-mill substituted. Absent elsewhere
+   * (generic drill byte-identical). */
+  rigidtapping?: RigidTappingRecord;
   /** Helical bore (v428helicalbore): present only on
    * a HELICALBORE drill layer the opt-in classifier
    * emitted (or a side-B bottom drill layer) —
@@ -3803,7 +3818,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "spot-drill" | "reamer" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "spot-drill" | "reamer" | "tap" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3916,7 +3931,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "spot-drill" | "reamer" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+  kind: "endmill" | "drill" | "v-bit" | "spot-drill" | "reamer" | "tap" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces

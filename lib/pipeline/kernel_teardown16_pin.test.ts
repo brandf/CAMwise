@@ -334,6 +334,10 @@ const TRACKED: Record<string, number> = {
   // classifyStep(kernel, ...). (spot_drill classified
   // above by v428onionskin composition.)
   "lib/pipeline/reamer_finish.test.ts": 1,
+  // v428rigidtapping: rigid_tapping tracked teardown
+  // from birth at the shared classify helper's
+  // classifyStep(kernel, ...).
+  "lib/pipeline/rigid_tapping.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the

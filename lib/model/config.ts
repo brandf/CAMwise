@@ -166,8 +166,9 @@ export interface DogboneReliefConfig {
  * + tool_reach_mm together) or record a thread-mill in
  * the tool crib; with neither, thread_milling_not_flown.
  * thread_depth_mm names the full thread depth (absent =
- * through the part, or the blind depth less runout
- * clearance); hole_tolerance_mm names how far the
+ * through depth less one pitch, reversal at the far
+ * face, or blind depth less 1.5 pitches);
+ * hole_tolerance_mm names how far the
  * drilled hole may sit from the tap-drill diameter
  * (default 0.15). */
 export interface ThreadMillingConfig {
@@ -750,6 +751,36 @@ export interface ReamerfinishFlyConfig {
   dia_mm?: number;
   drill_dia_mm?: number;
   stock_mm?: number;
+}
+
+/** Rigid tapping cycle (v428rigidtapping): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (tap-drill hole stands, threading
+ * unnamed hand-tap work or thread-milled). fly=true
+ * with a named metric thread (e.g. "M6x1.0" — pitch
+ * always named) asks the classifier to census holes
+ * matching the tap-drill dia and fly a synchronized
+ * tap cycle after the tap drill. The tap is NEVER
+ * invented: name it here (tap_dia_mm + tap_pitch_mm +
+ * tap_reach_mm together) or record a tap
+ * TAP<dia>P<pitch> with reach in the tool crib; the
+ * spindle is recorded here (spindle_rpm) or on the
+ * crib tap's feeds — with neither, rigidtapping_not_
+ * flown. Feed is pitch x spindle, never a table.
+ * thread_depth_mm names the full-thread depth (absent
+ * = through depth less one pitch, reversal at the far
+ * face, or blind depth less 1.5 pitches);
+ * hole_tolerance_mm names how far the drilled hole
+ * may sit from the tap-drill dia (default 0.15). */
+export interface RigidtappingFlyConfig {
+  fly: boolean;
+  thread: string;
+  tap_dia_mm?: number;
+  tap_pitch_mm?: number;
+  tap_reach_mm?: number;
+  spindle_rpm?: number;
+  thread_depth_mm?: number;
+  hole_tolerance_mm?: number;
 }
 
 /** Helical bore interpolation fly (v428helicalbore):
@@ -1740,6 +1771,11 @@ export interface Preferences {
    * reams each eligible hole with a config/crib
    * reamer. */
   reamerfinish?: ReamerfinishFlyConfig | false;
+  /** Rigid tapping fly opt-in (v428rigidtapping):
+   * absent/false = prior classification
+   * byte-identical; {fly:true, thread} rigid-taps
+   * each tap-drill hole with a config/crib tap. */
+  rigidtapping?: RigidtappingFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2173,6 +2209,11 @@ export interface RunConfig {
    * reams each eligible hole with a config/crib
    * reamer. */
   reamerfinish?: ReamerfinishFlyConfig | false;
+  /** Rigid tapping fly opt-in (v428rigidtapping):
+   * absent/false = prior classification
+   * byte-identical; {fly:true, thread} rigid-taps
+   * each tap-drill hole with a config/crib tap. */
+  rigidtapping?: RigidtappingFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore),
    * same shape as Preferences.helicalbore. */
   helicalbore?: HelicalboreFlyConfig | false;
@@ -2470,6 +2511,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   reamerfinish_fly?: ReamerfinishFlyConfig;
+  /** Rigid tapping fly (v428rigidtapping): present
+   * only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  rigidtapping_fly?: RigidtappingFlyConfig;
   /** Helical bore fly (v428helicalbore): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

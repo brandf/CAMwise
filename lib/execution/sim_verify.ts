@@ -93,6 +93,12 @@ type OpEntry = {
   tabs: { count: number; length_mm: number; thickness_mm: number; positions: { loop: number; s_mm: number }[] } | null;
   moves: FlatMove[];
   skipped: { loop: number; reason: string }[];
+  /** Synchronized tap cycle rates (v428rigidtapping):
+   * present on every toolpath entry; the rigid branch
+   * checks feed = pitch x spindle from the record. */
+  feed_mm_s?: number;
+  plunge_mm_s?: number;
+  spindle_rpm?: number;
 };
 
 /** Loop points sampled at the sagitta-bounded step (the same rule
@@ -2738,6 +2744,102 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 }
               }
               res.note = `reamerfinish: hole dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, undersize drill dia ${rec.drill_dia_mm} radial stock ${rec.radial_stock_mm} mm, recorded reamer dia ${rec.reamer_dia_mm} declared from the validated record, reamer after drill`;
+            }
+          }
+        } else if (op === "rigidtapping") {
+          // Flown rigid tapping (v428rigidtapping):
+          // hostile record / wrong tool / feed-spindle
+          // desync / tap moves or sequence not matching
+          // the record fail by name; the declaration is
+          // the major disc floored at the measured
+          // reversal depth (fillDisc, from the validated
+          // record — never the moves), so a deeper/wider
+          // plunge still reads as gouge and an untapped
+          // thread annulus probes uncut.
+          const rec = jl.rigidtapping;
+          if (jl.rigidtapping_hostile || !rec) {
+            fail("rigidtapping_record_missing",
+              `rigidtapping layer ${jl.layer}: ${jl.rigidtapping_hostile ?? "no usable est.rigidtapping record"} — refusing to declare a guessed tap cycle; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || tool.kind !== "tap" ||
+                Math.abs(tool.diameterMm - rec.tap_dia_mm) > 0.05) {
+              fail("rigidtapping_tool_mismatch",
+                `layer ${jl.layer} rigidtapping record names a tap dia ${rec.tap_dia_mm} mm pitch ${rec.tap_pitch_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tap"} — the verifier checks the recorded tap, never a substituted endmill/thread-mill`);
+            } else if (!entry ||
+                entry.spindle_rpm !== rec.spindle_rpm ||
+                Math.abs((entry.feed_mm_s ?? -1) * 60 - rec.feed_mm_min) > 1 ||
+                Math.abs((entry.plunge_mm_s ?? -1) * 60 - rec.feed_mm_min) > 1) {
+              fail("rigidtapping_feed_desync",
+                `layer ${jl.layer} tap feed/plunge/spindle ${entry?.feed_mm_s}/${entry?.plunge_mm_s} mm/s at ${entry?.spindle_rpm} rpm is not the synchronized feed ${rec.feed_mm_min} mm/min = pitch ${rec.pitch_mm} mm x spindle ${rec.spindle_rpm} rpm — feed/pitch sync broken; re-plan from the STEP`);
+            } else {
+              const zTop = entry!.z_top_mm;
+              const floorZ = zTop - rec.reversal_depth_mm;
+              const ops = tp.operations ?? [];
+              const tapIdx = ops.indexOf(entry as never);
+              for (const [cx, cy] of rec.centres_mm) {
+                fillDisc(
+                  grid, F, cx, cy, rec.major_dia_mm / 2, floorZ, true,
+                );
+                const feeds = entry!.moves.filter((m) => {
+                  const e = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  return m.t === "feed" &&
+                    Math.abs(e.x - cx) < 0.05 && Math.abs(e.y - cy) < 0.05;
+                });
+                const feedZ = feeds.map((m) =>
+                  ((m as { end?: { z: number } }).end ??
+                    (m as unknown as { z: number })).z);
+                if (feedZ.length !== 2 ||
+                    Math.abs(feedZ[0]! - floorZ) > 0.05 ||
+                    feedZ[1]! < zTop) {
+                  fail("rigidtapping_moves_mismatch",
+                    `layer ${jl.layer} tap cycle at (${cx},${cy}) feeds to ${JSON.stringify(feedZ)} but the record measured synchronized feed to reversal Z ${floorZ} (reversal depth ${rec.reversal_depth_mm} mm below the opening) then reverse out above the opening — re-plan from the STEP`);
+                }
+                const drillIdxs = ops
+                  .map((o, i) => ({ o, i }))
+                  .filter(({ o }) => {
+                    if (o.operation !== "drill") return false;
+                    const dt = tools.get(o.tool_id);
+                    if (!dt || Math.abs(dt.diameterMm -
+                        rec.hole_dia_mm) > 0.05) return false;
+                    return o.moves.some((m) => {
+                      const e = (m as { end?: { x: number; y: number } }).end ??
+                        (m as unknown as { x: number; y: number });
+                      return m.t === "feed" &&
+                        Math.abs(e.x - cx) < 0.05 &&
+                        Math.abs(e.y - cy) < 0.05;
+                    });
+                  })
+                  .map(({ i }) => i);
+                if (!drillIdxs.length ||
+                    Math.min(...drillIdxs) > tapIdx) {
+                  fail("rigidtapping_sequence",
+                    `layer ${jl.layer} tap at (${cx},${cy}) does not follow its tap drill dia ${rec.hole_dia_mm} mm (tap operation ${tapIdx}, drill operations ${JSON.stringify(drillIdxs)}) — the tap drill must precede the synchronized cycle`);
+                }
+                // Probes: centre + mid-thread annulus
+                // (the material only the tap removes);
+                // probe floor clamps at the part bottom
+                // for a through reversal below the face.
+                const probeFloor = Math.max(floorZ, zTop - rec.hole_depth_mm);
+                const rMid = (rec.hole_dia_mm + rec.major_dia_mm) / 4;
+                for (const [px, py] of [
+                  [cx, cy],
+                  [cx + rMid, cy], [cx - rMid, cy],
+                  [cx, cy + rMid], [cx, cy - rMid],
+                ] as [number, number][]) {
+                  const h = heightAt(grid, px, py);
+                  res.probes++;
+                  if (h > probeFloor + tol) {
+                    res.failed++;
+                    if (h - probeFloor > res.worst_mm) {
+                      res.worst_mm = h - probeFloor;
+                    }
+                  }
+                }
+              }
+              res.note = `rigidtapping: ${rec.thread} thread depth ${rec.thread_depth_mm} hole dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, feed ${rec.feed_mm_min} mm/min = pitch ${rec.pitch_mm} x spindle ${rec.spindle_rpm} rpm, reversal depth ${rec.reversal_depth_mm}, recorded tap dia ${rec.tap_dia_mm} pitch ${rec.tap_pitch_mm} declared from the validated record, tap after tap drill`;
             }
           }
         } else if (op === "countersink") {

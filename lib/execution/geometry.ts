@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, validateRampEntryRecord, SpiralFinishRecord, validateSpiralFinishRecord, FlatlandFinishRecord, validateFlatlandFinishRecord, validateCommonLineRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateOnionSkinRecord } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, PencilTraceRecord, WaterlineRecord, FlowlineRecord, PeckDrillRecord, HelicalBoreRecord, TrochoidalSlotRecord, LeadInOutRecord, RampEntryRecord, CommonLineRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord, SpotDrillRecord, ReamerFinishRecord, OnionSkinRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, validateRampEntryRecord, SpiralFinishRecord, validateSpiralFinishRecord, FlatlandFinishRecord, validateFlatlandFinishRecord, validateCommonLineRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, PencilTraceRecord, WaterlineRecord, FlowlineRecord, PeckDrillRecord, HelicalBoreRecord, TrochoidalSlotRecord, LeadInOutRecord, RampEntryRecord, CommonLineRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord, SpotDrillRecord, ReamerFinishRecord, RigidTappingRecord, OnionSkinRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -450,6 +450,13 @@ export type JobLayerGeometry = {
    * undersize drill and sequence. */
   reamerfinish?: ReamerFinishRecord;
   reamerfinish_hostile?: string;
+  /** Rigid tapping (v428rigidtapping): validated
+   * record on a rigidtapping layer, centres mirrored
+   * for a bottom hole on side B. Sim declares the
+   * major disc to the reversal depth and checks the
+   * recorded tap, feed/spindle sync and sequence. */
+  rigidtapping?: RigidTappingRecord;
+  rigidtapping_hostile?: string;
   /** Helical bore (v428helicalbore): validated
    * record on a drill layer, centres mirrored for a
    * bottom bore on side B. Sim declares the bore
@@ -961,7 +968,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
                 mirrorFootprint(sheetPlan, jl.footprint_mm as [number, number, number, number]),
               ),
             ];
-      } else if ((jl.operation === "drill" || jl.operation === "spotdrill" || jl.operation === "reamerfinish") && Array.isArray(jl.centres)) {
+      } else if ((jl.operation === "drill" || jl.operation === "spotdrill" || jl.operation === "reamerfinish" || jl.operation === "rigidtapping") && Array.isArray(jl.centres)) {
         const dia = typeof jl.diameter === "number" ? jl.diameter : 0;
         loops = (jl.centres as [number, number][]).map(([cx, cy]) => {
           const [mx, my] = mirrorPoint(sheetPlan, cx, cy);
@@ -1026,6 +1033,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       peckdrill?: unknown;
       spotdrill?: unknown;
       reamerfinish?: unknown;
+      rigidtapping?: unknown;
       helicalbore?: unknown;
       trochoidalslot?: unknown;
       rampentry?: unknown;
@@ -2798,6 +2806,74 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         reamerfinishRec = checked.record;
       }
     }
+
+    // Rigid tapping validation (v428rigidtapping):
+    // shared record validation plus layer dia/depths,
+    // tap-drill layer match, edge/setup pairing,
+    // bottom centres mirrored; hostile stands as
+    // rigidtapping_hostile so sim fails by name.
+    let rigidtappingRec: RigidTappingRecord | undefined;
+    let rigidtappingHostile: string | undefined;
+    if (jl.operation === "rigidtapping") {
+      const checked = validateRigidTappingRecord(est?.rigidtapping);
+      if ("error" in checked) {
+        rigidtappingHostile =
+          `rigidtapping_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth - checked.record.start_depth_mm) > 0.01 ||
+          Math.abs(cutDepth - checked.record.reversal_depth_mm) > 0.01 ||
+          Math.abs((typeof jl.diameter === "number" ? jl.diameter : -1) -
+            checked.record.major_dia_mm) > 0.05) {
+        rigidtappingHostile =
+          `rigidtapping_record_missing: rigidtapping layer dia/start/cut ` +
+          `${jl.diameter}/${startDepth}/${cutDepth} mm do not match ` +
+          `the record ${checked.record.major_dia_mm}/` +
+          `${checked.record.start_depth_mm}/` +
+          `${checked.record.reversal_depth_mm} mm — refusing to ` +
+          "declare a guessed tap cycle";
+      } else if (!layers.some((q) =>
+          q.operation === "drill" &&
+          Math.abs((typeof q.diameter === "number" ? q.diameter : -1) -
+            checked.record.hole_dia_mm) <= 0.05 &&
+          Math.abs(num(q.cut_depth, "drill.cut_depth") -
+            checked.record.hole_depth_mm) <= 0.05 &&
+          Math.abs(num(q.start_depth, "drill.start_depth") -
+            checked.record.start_depth_mm) <= 0.05 &&
+          Array.isArray(q.centres) &&
+          (q.centres as [number, number][]).some(([x, y]) =>
+            checked.record.centres_mm.some(([cx, cy]) =>
+              Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05)))) {
+        rigidtappingHostile =
+          `rigidtapping_record_missing: rigidtapping record tap-drill ` +
+          `dia/depth/start ${checked.record.hole_dia_mm}/` +
+          `${checked.record.hole_depth_mm}/` +
+          `${checked.record.start_depth_mm} matches no tap-drill ` +
+          "layer at its centres — refusing to declare a " +
+          "guessed tap cycle";
+      } else if (checked.record.through !== (floorZ <= 0.05)) {
+        rigidtappingHostile =
+          `rigidtapping_record_missing: rigidtapping record through=` +
+          `${checked.record.through} but reversal bottom Z ${floorZ} ` +
+          "disagrees — refusing to declare a guessed tap cycle";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        rigidtappingHostile =
+          `rigidtapping_record_missing: rigidtapping layer edge is ` +
+          `${checked.record.edge} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom tap flies only in the ` +
+          "side-B flip setup and a top tap only from side A";
+      } else if (side === "B" && !sheetPlan) {
+        rigidtappingHostile =
+          "rigidtapping_record_missing: bottom rigidtapping layer " +
+          "has no ready flip datum for its sheet";
+      } else if (side === "B" && sheetPlan) {
+        rigidtappingRec = {
+          ...checked.record,
+          centres_mm: checked.record.centres_mm.map(([x, y]) =>
+            mirrorPoint(sheetPlan, x, y)),
+        };
+      } else {
+        rigidtappingRec = checked.record;
+      }
+    }
     // Helical bore validation (v428helicalbore):
     // shared record validation plus layer dia/depths,
     // edge/setup pairing, bottom centres mirrored;
@@ -4198,6 +4274,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(spotdrillHostile ? { spotdrill_hostile: spotdrillHostile } : {}),
       ...(reamerfinishRec ? { reamerfinish: reamerfinishRec } : {}),
       ...(reamerfinishHostile ? { reamerfinish_hostile: reamerfinishHostile } : {}),
+      ...(rigidtappingRec ? { rigidtapping: rigidtappingRec } : {}),
+      ...(rigidtappingHostile ? { rigidtapping_hostile: rigidtappingHostile } : {}),
       ...(helicalboreRec ? { helicalbore: helicalboreRec } : {}),
       ...(helicalboreHostile ? { helicalbore_hostile: helicalboreHostile } : {}),
       ...(trochoidalslotRec ? { trochoidalslot: trochoidalslotRec } : {}),
