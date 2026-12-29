@@ -32,6 +32,7 @@ export * from "./waterline.ts";
 export * from "./flowline.ts";
 export * from "./peck_drill.ts";
 export * from "./trochoidal_slot.ts";
+export * from "./ramp_entry.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

@@ -1617,6 +1617,80 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "pocket" && (jl.rampentry_hostile || jl.rampentry)) {
+          // Ramp entry (v428rampentry): hostile record
+          // / wrong tool / moves outside the pocket,
+          // below the floor, or descending run not at
+          // the recorded angle fail by name; the pocket
+          // void declaration below is the pocket volume.
+          const rec = jl.rampentry;
+          if (jl.rampentry_hostile || !rec) {
+            fail("rampentry_record_missing",
+              `rampentry layer ${jl.layer}: ${jl.rampentry_hostile ?? "no usable est.rampentry record"} — refusing to declare a guessed entry; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("rampentry_tool_mismatch",
+                `layer ${jl.layer} rampentry record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted tool`);
+            } else {
+              const rt = rec.tool_dia_mm / 2;
+              let bad = "";
+              let feedCount = 0;
+              let descLen = 0;
+              let descDz = 0;
+              for (const e of entries) {
+                let prev: { x: number; y: number; z: number } | null = null;
+                for (const m of e.moves) {
+                  const p = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  if (m.t === "feed" || m.t === "arc") {
+                    feedCount++;
+                    if (p.z < floor - 0.05) {
+                      bad = `move z ${p.z} below pocket floor ${floor}`;
+                      break;
+                    }
+                    if (p.z <= floor + rec.pocket_depth_mm + 0.05 &&
+                        !rec.pockets_mm.some((r) =>
+                          p.x >= r[0] + rt - 0.05 && p.x <= r[2] - rt + 0.05 &&
+                          p.y >= r[1] + rt - 0.05 && p.y <= r[3] - rt + 0.05)) {
+                      bad = `move (${p.x},${p.y},${p.z}) outside the pocket walls`;
+                      break;
+                    }
+                    if (prev) {
+                      const dxy = Math.hypot(p.x - prev.x, p.y - prev.y);
+                      const dz = p.z - prev.z;
+                      if (dxy > 1e-6 && dz < -1e-9) {
+                        descLen += dxy;
+                        descDz += -dz;
+                      }
+                    }
+                  }
+                  prev = p;
+                }
+                if (bad) break;
+              }
+              if (!bad && feedCount < rec.entry_count * rec.ring_count) {
+                bad = `${feedCount} feed moves for ${rec.entry_count} entries x ${rec.ring_count} rings`;
+              }
+              if (!bad && (Math.abs(descLen - rec.total_entry_length_mm) >
+                    Math.max(1, rec.total_entry_length_mm * 0.02) ||
+                  Math.abs(descDz - rec.pocket_depth_mm *
+                    rec.pockets_mm.length) > 0.1)) {
+                bad = `descending entry run ${descLen.toFixed(2)} mm / ` +
+                  `${descDz.toFixed(2)} mm drop != record total entry ` +
+                  `${rec.total_entry_length_mm} mm at angle ` +
+                  `${rec.angle_deg} deg`;
+              }
+              if (bad) {
+                fail("rampentry_moves_mismatch",
+                  `layer ${jl.layer} ramp entry moves do not match the record: ${bad} — re-plan from the STEP`);
+              } else {
+                res.note = `rampentry: pocket ${rec.pocket_length_mm}x${rec.pocket_width_mm} depth ${rec.pocket_depth_mm}, ramp angle ${rec.angle_deg} deg over entry run ${rec.entry_length_mm} mm x ${rec.entry_count} entries, axial ${rec.axial_per_dia_mm} mm per tool-dia vs plunge ${rec.plunge_angle_deg} deg, recorded endmill declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "pocket" || op === "facing") {
           // Fill the non-skipped closed loops (even-odd: islands
           // are holes automatically). A skipped loop stays uncut.

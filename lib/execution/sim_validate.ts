@@ -1640,6 +1640,40 @@ export function buildStockOverlay(
       // expected-extra, not a failure. Everywhere else
       // the loops + wall finish clear to the floor.
       let trochExpectedExtraAt: Float32Array | undefined;
+      if (l.rampentry) {
+        // Ramp entry (v428rampentry): the sharp pocket
+        // corners keep a tool-radius corner residual
+        // (corner square minus quarter disc, full
+        // depth) the recorded endmill cannot form —
+        // decomposed expected-extra, not a failure.
+        // Everywhere else the ramp + rings clear to
+        // the floor.
+        const rec = l.rampentry;
+        const rt = rec.tool_dia_mm / 2;
+        const w = vi1 - vi0 + 1;
+        trochExpectedExtraAt = new Float32Array(w * (vj1 - vj0 + 1));
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            if (!m[j * nx + i]) continue;
+            const cx = x0 + (i + 0.5) * pitchMm;
+            for (const r of rec.pockets_mm) {
+              const corners: [number, number][] = [
+                [r[0] + rt, r[1] + rt], [r[2] - rt, r[1] + rt],
+                [r[2] - rt, r[3] - rt], [r[0] + rt, r[3] - rt],
+              ];
+              const inCorner = corners.some(([qx, qy]) =>
+                Math.abs(cx - qx) <= rt && Math.abs(cy - qy) <= rt &&
+                Math.hypot(cx - qx, cy - qy) > rt &&
+                cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]);
+              if (inCorner) {
+                trochExpectedExtraAt[(j - vj0) * w + (i - vi0)] =
+                  rec.pocket_depth_mm;
+              }
+            }
+          }
+        }
+      }
       if (l.trochoidalslot) {
         const rec = l.trochoidalslot;
         const rt = rec.tool_dia_mm / 2;
@@ -1677,8 +1711,9 @@ export function buildStockOverlay(
         ...(trochExpectedExtraAt
           ? {
               expectedExtraAt: trochExpectedExtraAt,
-              expectedExtraLabel:
-                "trochoidal slot corner residual within tool radius",
+              expectedExtraLabel: l.rampentry
+                ? "rampentry pocket corner residual within tool radius"
+                : "trochoidal slot corner residual within tool radius",
             }
           : {}),
         // B3: a planner-skipped layer is skipped whole — its

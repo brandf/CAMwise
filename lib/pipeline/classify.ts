@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, RampentryFlyConfig, RampEntryRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -405,6 +405,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * trochoidalslot in classifySolids. */
   trochoidalslotFly?: TrochoidalslotFlyConfig | null;
+  /** Ramp entry fly (v428rampentry): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config rampentry in classifySolids. */
+  rampentryFly?: RampentryFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -3136,6 +3141,34 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         };
       } else {
         delete e0.trochoidalslot;
+      }
+    } else if (k === "rampentry") {
+      // Ramp entry (v428rampentry): same-name pockets
+      // merge into one layer — pocket rects
+      // concatenate, longest pocket governs, smallest
+      // wall-ring perimeter governs, entry count /
+      // total entry length follow pockets x levels,
+      // tightest edge land governs; a side without a
+      // record drops it (never subset-flown).
+      const cur = e0.rampentry;
+      const inc = v as RampEntryRecord | undefined;
+      if (cur && inc) {
+        const pockets = [...cur.pockets_mm, ...inc.pockets_mm];
+        const entries = pockets.length * cur.level_count;
+        e0.rampentry = {
+          ...cur,
+          pockets_mm: pockets,
+          pocket_length_mm: Math.max(
+            cur.pocket_length_mm, inc.pocket_length_mm),
+          ring_perimeter_mm: Math.min(
+            cur.ring_perimeter_mm, inc.ring_perimeter_mm),
+          entry_count: entries,
+          total_entry_length_mm:
+            Math.round(cur.entry_length_mm * entries * 1000) / 1000,
+          edge_land_mm: Math.min(cur.edge_land_mm, inc.edge_land_mm),
+        };
+      } else {
+        delete e0.rampentry;
       }
     } else if (k === "loop_rings") {
       // V4.24 ringfit: per-loop records concatenate in
@@ -43340,6 +43373,246 @@ async function classifySolid(
     }
   }
 
+  // Ramp entry (v428rampentry): opt-in only (config
+  // rampentry.fly=true; default off byte-identical
+  // generic pocket). A blind axis-aligned rectangular
+  // pocket (aspect < 3; slot territory excluded)
+  // flies a ramp entry along the wall ring at the
+  // recorded angle — entry run actual_stepdown /
+  // tan(angle) per level, flatten, then concentric
+  // clearing rings at the recorded stepover, before
+  // profile. Axial load proxy measured against the
+  // 90 deg plunge. Adaptive clearing (area
+  // engagement) and trochoidal slot loops never
+  // double-fly this layer. Ambiguous (rounded/
+  // island) / slot aspect / shallow-deep / neighbour
+  // or profile-edge land / tool too large or small /
+  // angle, stepdown or stepover out of territory /
+  // entry run longer than the wall ring (pocket too
+  // small for the recorded angle) refuse by name
+  // binding + remedy and the generic pocket stands.
+  // Bottom pockets census side-B.
+  const rampRemedy =
+    "remedy: record an endmill fitting the pocket width " +
+    "(config rampentry.dia_mm, or an endmill in " +
+    "the tool crib — tool data never invented, no " +
+    "silent substitution), record angle_deg in " +
+    "1..6 with an entry run fitting the wall ring, " +
+    "stepdown_mm in dia/8..dia and stepover_mm in " +
+    "dia/4..dia/2, remodel as an axis-aligned " +
+    "rectangular blind pocket with surviving land, " +
+    "move the pocket/feature, or hand-cut / " +
+    "generic-pocket the pocket";
+  const rampAttempt = (
+    rect: [number, number, number, number], depth: number,
+    edge: "top" | "bottom", rectangular: boolean, innerCount: number,
+  ): { record: RampEntryRecord; source: string } |
+     { refusal: string } | null => {
+    const cfg = opts.rampentryFly;
+    if (!cfg?.fly) return null;
+    const dx = rect[2] - rect[0];
+    const dy = rect[3] - rect[1];
+    const width = Math.min(dx, dy);
+    const length = Math.max(dx, dy);
+    if (!(width > 0)) return null;
+    const refuse = (why: string) => ({
+      refusal:
+        `rampentry_not_flown: pocket ${fmt(length)}x${fmt(width)} ` +
+        `depth ${fmt(depth)} at (${fmt(rect[0])},${fmt(rect[1])})..` +
+        `(${fmt(rect[2])},${fmt(rect[3])}) not flown — ${why}; ` +
+        `generic pocket stands; ${rampRemedy}`,
+    });
+    if (!rectangular || innerCount > 0) {
+      return refuse(
+        `ambiguous pocket outline (rounded/non-rectangular corners` +
+        `${innerCount > 0 ? " or island inner wire" : ""}) — ` +
+        `ramp entry is measured on a rectangular pocket only`);
+    }
+    const aspect = length / width;
+    if (aspect >= RAMPENTRY_MAX_ASPECT) {
+      return refuse(
+        `slot aspect ${aspect.toFixed(2)} at/above rampentry ` +
+        `territory < ${RAMPENTRY_MAX_ASPECT} (trochoidal slot ` +
+        `territory, never double-flown)`);
+    }
+    if (!(depth >= 1 && depth <= 60)) {
+      return refuse(
+        `${depth < 1 ? "shallow" : "deep"} pocket depth ` +
+        `${fmt(depth)} mm outside territory 1..60`);
+    }
+    if (!(width >= 8 && width <= 220 && length <= 220)) {
+      return refuse(
+        `pocket ${fmt(length)}x${fmt(width)} mm outside territory ` +
+        `width 8..220, length <= 220`);
+    }
+    const edgeLand = Math.min(
+      rect[0] - bb.xmin, bb.xmax - rect[2],
+      rect[1] - bb.ymin, bb.ymax - rect[3]);
+    if (edgeLand < RAMPENTRY_MIN_LAND_MM) {
+      return refuse(
+        `profile-edge land ${edgeLand.toFixed(2)} mm below ` +
+        `${RAMPENTRY_MIN_LAND_MM} mm clearance`);
+    }
+    for (const h of holes) {
+      const nx = Math.max(rect[0], Math.min(h.cx, rect[2]));
+      const ny = Math.max(rect[1], Math.min(h.cy, rect[3]));
+      const gap = Math.hypot(h.cx - nx, h.cy - ny) - h.dia / 2;
+      const inside = h.cx > rect[0] && h.cx < rect[2] &&
+        h.cy > rect[1] && h.cy < rect[3];
+      if (!inside && gap < 2 * RAMPENTRY_MIN_LAND_MM) {
+        return refuse(
+          `neighbour hole dia ${fmt(h.dia)} at (${fmt(h.cx)},` +
+          `${fmt(h.cy)}) leaves land ${gap.toFixed(2)} mm — ` +
+          `ambiguous pocket wall, ramp breakout unmeasured`);
+      }
+    }
+    const angle = cfg.angle_deg ?? 3;
+    if (!(angle >= RAMPENTRY_MIN_ANGLE_DEG &&
+          angle <= RAMPENTRY_MAX_ANGLE_DEG)) {
+      return refuse(
+        `recorded ramp angle ${angle} deg outside territory ` +
+        `${RAMPENTRY_MIN_ANGLE_DEG}..${RAMPENTRY_MAX_ANGLE_DEG} deg`);
+    }
+    const fits = (dia: number): boolean => {
+      const ratio = width / dia;
+      if (!(ratio >= RAMPENTRY_MIN_WIDTH_RATIO &&
+            ratio <= RAMPENTRY_MAX_WIDTH_RATIO)) return false;
+      const sd = cfg.stepdown_mm ?? dia / 2;
+      if (!(sd >= dia / 8 && sd <= dia)) return false;
+      const so = cfg.stepover_mm ?? dia / 2;
+      if (!(so >= dia / 4 && so <= dia / 2)) return false;
+      const lv = rampentryLevels(depth, sd);
+      const entry = (depth / lv) /
+        Math.tan((angle * Math.PI) / 180);
+      return entry <= rampentryRingPerimeter(length, width, dia);
+    };
+    let dia: number;
+    let source: string;
+    if (cfg.dia_mm !== undefined) {
+      dia = cfg.dia_mm;
+      source = "config rampentry.dia_mm";
+    } else {
+      const crib = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "endmill" && fits(t.dia_mm))
+        .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+      if (!crib) {
+        return refuse(
+          `no recorded endmill fitting pocket width ${fmt(width)} mm ` +
+          `at ramp angle ${angle} deg in config or tool crib ` +
+          `(tool data never invented)`);
+      }
+      dia = crib.dia_mm;
+      source = `tool crib ${crib.id}`;
+    }
+    const widthRatio = width / dia;
+    if (widthRatio < RAMPENTRY_MIN_WIDTH_RATIO) {
+      return refuse(
+        `recorded tool dia ${dia} mm too large for pocket width ` +
+        `${fmt(width)} mm: width/dia ${widthRatio.toFixed(2)} below ` +
+        `${RAMPENTRY_MIN_WIDTH_RATIO} (no wall-ring room; tool mismatch)`);
+    }
+    if (widthRatio > RAMPENTRY_MAX_WIDTH_RATIO) {
+      return refuse(
+        `recorded tool dia ${dia} mm too small for pocket width ` +
+        `${fmt(width)} mm: width/dia ${widthRatio.toFixed(2)} above ` +
+        `${RAMPENTRY_MAX_WIDTH_RATIO} (rest-tool territory; tool mismatch)`);
+    }
+    const stepdown = cfg.stepdown_mm ?? dia / 2;
+    if (!(stepdown >= dia / 8 - 0.01 && stepdown <= dia + 0.01)) {
+      return refuse(
+        `recorded stepdown ${stepdown} mm outside dia/8..dia ` +
+        `(${(dia / 8).toFixed(2)}..${fmt(dia)})`);
+    }
+    const stepover = cfg.stepover_mm ?? dia / 2;
+    if (!(stepover >= dia / 4 - 0.01 && stepover <= dia / 2 + 0.01)) {
+      return refuse(
+        `recorded stepover ${stepover} mm outside dia/4..dia/2 ` +
+        `(${(dia / 4).toFixed(2)}..${fmt(dia / 2)})`);
+    }
+    const levels = rampentryLevels(depth, stepdown);
+    const actualStepdown = depth / levels;
+    const tan = Math.tan((angle * Math.PI) / 180);
+    const entryLength = actualStepdown / tan;
+    const ringPerimeter = rampentryRingPerimeter(length, width, dia);
+    if (entryLength > ringPerimeter) {
+      return refuse(
+        `entry run ${entryLength.toFixed(2)} mm at ramp angle ` +
+        `${angle} deg exceeds wall ring perimeter ` +
+        `${ringPerimeter.toFixed(2)} mm — pocket too small for ` +
+        `the recorded angle (record a steeper angle or a ` +
+        `smaller stepdown)`);
+    }
+    const record: RampEntryRecord = {
+      edge,
+      pockets_mm: [[
+        pyRound(rect[0], 3), pyRound(rect[1], 3),
+        pyRound(rect[2], 3), pyRound(rect[3], 3),
+      ]],
+      pocket_width_mm: pyRound(width, 3),
+      pocket_length_mm: pyRound(length, 3),
+      pocket_depth_mm: pyRound(depth, 3),
+      tool_dia_mm: pyRound(dia, 3),
+      angle_deg: pyRound(angle, 3),
+      entry_length_mm: pyRound(entryLength, 3),
+      ring_perimeter_mm: pyRound(ringPerimeter, 3),
+      stepdown_mm: pyRound(stepdown, 3),
+      level_count: levels,
+      actual_stepdown_mm: pyRound(actualStepdown, 3),
+      stepover_mm: pyRound(stepover, 3),
+      ring_count: rampentryRingInsets(width, dia, stepover).length,
+      entry_count: levels,
+      total_entry_length_mm: pyRound(entryLength * levels, 3),
+      axial_per_dia_mm: pyRound(dia * tan, 3),
+      plunge_angle_deg: 90,
+      angle_reduction_deg: pyRound(90 - angle, 3),
+      edge_land_mm: pyRound(edgeLand, 3),
+    };
+    const checked = validateRampEntryRecord(record);
+    if ("error" in checked) return refuse(checked.error);
+    return { record: checked.record, source };
+  };
+  const rampFlag = (
+    name: string, rec: RampEntryRecord, source: string,
+  ): string =>
+    `rampentry_detected: ${name} ${rec.edge === "bottom" ? "bottom " : ""}` +
+    `pocket ${fmt(rec.pocket_length_mm)}x${fmt(rec.pocket_width_mm)} depth ` +
+    `${fmt(rec.pocket_depth_mm)} measured — ramp entry at angle ` +
+    `${fmt(rec.angle_deg)} deg over entry run ` +
+    `${fmt(rec.entry_length_mm)} mm per level (wall ring ` +
+    `${fmt(rec.ring_perimeter_mm)} mm), ${rec.level_count} levels at ` +
+    `stepdown ${fmt(rec.actual_stepdown_mm)} mm, ` +
+    `${rec.ring_count} clearing rings at stepover ` +
+    `${fmt(rec.stepover_mm)} mm, axial engagement ` +
+    `${fmt(rec.axial_per_dia_mm)} mm per tool-dia of travel vs ` +
+    `plunge ${fmt(rec.plunge_angle_deg)} deg (reduction ` +
+    `${fmt(rec.angle_reduction_deg)} deg), recorded endmill dia ` +
+    `${fmt(rec.tool_dia_mm)} mm (${source})` +
+    (rec.edge === "bottom"
+      ? "; flies side-B only in a ready flip, never side A"
+      : ", ramp entry before clearing rings and profile");
+  // Bottom pockets: attach the measured record to the
+  // censused bottom pocket; side-B flies it in a
+  // ready flip, else it is named not flown. A bottom
+  // slot already claimed by trochoidalslot is never
+  // double-flown.
+  for (const bf of bottomFeatures) {
+    if (bf.type !== "pocket" || bf.trochoidalslot) continue;
+    const fp = bf.footprint_mm;
+    const rectArea = Math.abs((fp[2] - fp[0]) * (fp[3] - fp[1]));
+    const rectangular = bf.outline_mm === undefined &&
+      Math.abs((bf.area_mm2 ?? rectArea) - rectArea) <=
+        Math.max(0.01, rectArea * 0.001);
+    const ramp = rampAttempt(fp, bf.depth_mm, "bottom", rectangular, 0);
+    if (ramp && "refusal" in ramp) flags.push(ramp.refusal);
+    if (ramp && "record" in ramp) {
+      bf.rampentry = ramp.record;
+      flags.push(rampFlag(
+        `RAMPENTRY_W${fmt(ramp.record.pocket_width_mm)}` +
+        `_D${fmt(ramp.record.pocket_depth_mm)}_SIDE_B`,
+        ramp.record, ramp.source));
+    }
+  }
+
   // Pockets shallow -> deep (suppression was decided in the
   // pre-pass above, so the drill loop already knows which floors
   // exist).
@@ -43732,6 +44005,24 @@ async function classifySolid(
           `_D${fmt(troch.record.slot_depth_mm)}`;
         extra.est.trochoidalslot = troch.record;
         flags.push(trochFlag(name, troch.record, troch.source));
+      }
+      // Ramp entry (v428rampentry): a measured blind
+      // pocket replaces the generic pocket layer (same
+      // outline/depth, ramp entry + clearing rings in
+      // the generator); a refusal names why and the
+      // generic pocket stands. A pocket already
+      // claimed by trochoidalslot is never
+      // double-flown.
+      if (!(troch && "record" in troch)) {
+        const ramp = rampAttempt(
+          rect, p.cut, "top", rectangular, p.inner.length);
+        if (ramp && "refusal" in ramp) flags.push(ramp.refusal);
+        if (ramp && "record" in ramp) {
+          name = `RAMPENTRY_W${fmt(ramp.record.pocket_width_mm)}` +
+            `_D${fmt(ramp.record.pocket_depth_mm)}`;
+          extra.est.rampentry = ramp.record;
+          flags.push(rampFlag(name, ramp.record, ramp.source));
+        }
       }
     }
     addLayer(name, "pocket", p.start, p.cut, segs, extra);
@@ -47833,6 +48124,7 @@ export async function classifySolids(
     flowlineFly: opts.flowlineFly ?? config.flowline_fly ?? null,
     peckdrillFly: opts.peckdrillFly ?? config.peckdrill_fly ?? null,
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
+    rampentryFly: opts.rampentryFly ?? config.rampentry_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

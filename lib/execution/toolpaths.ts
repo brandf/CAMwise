@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -2827,6 +2827,231 @@ function buildTrochoidalSlot(
   return entries;
 }
 
+/** Ramp entry (v428rampentry): measured ramp along
+ * the wall ring at the recorded angle (entry run
+ * actual_stepdown / tan(angle) per level), ramp
+ * segment flattened, then concentric clearing rings
+ * at the recorded stepover, recorded endmill only.
+ * Pocket rects derive from the flown loops (layout/
+ * mirror frame), validated against the record; a
+ * hostile record, substituted tool, adaptive/generic
+ * plan, or clamp/neighbour over the pocket refuses
+ * by name. */
+function buildRampEntry(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool,
+  clearanceZ: number, loops: Loop[], zTop: number, zBot: number,
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  const checked = validateRampEntryRecord(
+    (layer.est as { rampentry?: unknown } | undefined)?.rampentry);
+  if ("error" in checked) {
+    fail("rampentry_record_missing",
+      `rampentry layer ${layer.layer} carries no usable est.rampentry record (${checked.error}) — refusing to guess the entry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (tool.kind !== "endmill" ||
+      Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.05) {
+    fail("rampentry_tool_mismatch",
+      `rampentry layer ${layer.layer} was classified for a recorded endmill dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm — never substituted`);
+  }
+  if ((plan.kind !== "rough" && plan.kind !== "endmill") ||
+      (plan.allowance_mm ?? 0) > 0 ||
+      (plan as { clearing?: unknown }).clearing !== undefined) {
+    fail("rampentry_plan_mismatch",
+      `rampentry layer ${layer.layer} plan kind ${plan.kind} allowance ${plan.allowance_mm} clearing ${JSON.stringify((plan as { clearing?: unknown }).clearing)} is not the measured ramp-entry rough — generic/adaptive/finish clearing never substitutes; re-plan from the STEP`);
+  }
+  if (Math.abs(layer.cut_depth - rec.pocket_depth_mm) > 0.05 ||
+      Math.abs(layer.start_depth) > 0.05 ||
+      Math.abs((zTop - zBot) - rec.pocket_depth_mm) > 0.05) {
+    fail("rampentry_record_mismatch",
+      `rampentry layer ${layer.layer}: start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.pocket_depth_mm} mm — refusing to fly a guessed entry; re-plan from the STEP`);
+  }
+  const rects = loops
+    .filter((lp) => lp.closed)
+    .map((lp) => {
+      const pts = loopPoints(lp);
+      return [
+        Math.min(...pts.map((p) => p.x)), Math.min(...pts.map((p) => p.y)),
+        Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y)),
+      ] as [number, number, number, number];
+    })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (rects.length !== rec.pockets_mm.length) {
+    fail("rampentry_pockets_mismatch",
+      `rampentry layer ${layer.layer} carries ${rects.length} pocket loops but the record measured ${rec.pockets_mm.length} pockets — refusing to guess which pockets fly`);
+  }
+  const want = [...rec.pockets_mm].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i]!;
+    const w = Math.min(r[2] - r[0], r[3] - r[1]);
+    const len = Math.max(r[2] - r[0], r[3] - r[1]);
+    const ww = Math.min(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    const wl = Math.max(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    if (Math.abs(w - rec.pocket_width_mm) > 0.05 ||
+        Math.abs(w - ww) > 0.05 || Math.abs(len - wl) > 0.05 ||
+        (rec.edge === "top" &&
+          r.some((v, k) => Math.abs(v - want[i]![k]!) > 0.05))) {
+      fail("rampentry_pockets_mismatch",
+        `rampentry layer ${layer.layer} pocket loop (${r.join(",")}) does not match the record pocket (${want[i]!.join(",")}) width ${rec.pocket_width_mm} mm — re-plan from the STEP`);
+    }
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        pt.x > r[0] && pt.x < r[2] && pt.y > r[1] && pt.y < r[3])) {
+        fail("rampentry_neighbour_collision",
+          `rampentry layer ${layer.layer}: neighbour part ${ko.name} stands inside the pocket (${r.join(",")}) — move the parts apart or hand-cut the pocket`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      if (cl.x + cl.w / 2 > r[0] && cl.x - cl.w / 2 < r[2] &&
+          cl.y + cl.d / 2 > r[1] && cl.y - cl.d / 2 < r[3]) {
+        fail("rampentry_clamp_collision",
+          `rampentry layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the pocket (${r.join(",")}) — move the clamp in guides or hand-cut the pocket`);
+      }
+    }
+  }
+  // Rectangular ring as an arclength-parameterised
+  // loop (CCW from the min corner): pointAt(s) and
+  // emitAlong walk corners + subdivisions so the
+  // ramp descends exactly entry_length_mm of travel.
+  type Ring = { x0: number; y0: number; x1: number; y1: number;
+    w: number; h: number; perim: number };
+  const ringOf = (r: [number, number, number, number], inset: number): Ring => {
+    const x0 = r[0] + inset;
+    const y0 = r[1] + inset;
+    const x1 = r[2] - inset;
+    const y1 = r[3] - inset;
+    const w = x1 - x0;
+    const h = y1 - y0;
+    return { x0, y0, x1, y1, w, h, perim: 2 * (w + h) };
+  };
+  const pointAt = (g: Ring, s: number): [number, number] => {
+    let t = ((s % g.perim) + g.perim) % g.perim;
+    if (t < g.w) return [g.x0 + t, g.y0];
+    t -= g.w;
+    if (t < g.h) return [g.x1, g.y0 + t];
+    t -= g.h;
+    if (t < g.w) return [g.x1 - t, g.y1];
+    t -= g.w;
+    return [g.x0, g.y1 - t];
+  };
+  const emitAlong = (
+    entry: ToolpathEntry, g: Ring, s0: number, len: number,
+    zAt: (offset: number) => number, stepMm: number,
+    breaks: number[] = [],
+  ): [number, number] => {
+    const offsets = new Set<number>([len]);
+    // Exact breakpoints (the ramp foot at the entry
+    // run) so descending travel measures the entry
+    // run, never a subdivision past it.
+    for (const b of breaks) {
+      if (b > 1e-9 && b < len - 1e-9) offsets.add(b);
+    }
+    for (const corner of [0, g.w, g.w + g.h, 2 * g.w + g.h]) {
+      let off = ((corner - s0) % g.perim + g.perim) % g.perim;
+      if (off < 1e-9) off = g.perim;
+      if (off < len - 1e-9) offsets.add(off);
+      if (off + g.perim < len - 1e-9) offsets.add(off + g.perim);
+    }
+    if (Number.isFinite(stepMm)) {
+      for (let off = stepMm; off < len - 1e-9; off += stepMm) {
+        offsets.add(off);
+      }
+    }
+    let last: [number, number] = pointAt(g, s0);
+    for (const off of [...offsets].sort((a, b) => a - b)) {
+      const [x, y] = pointAt(g, s0 + off);
+      entry.moves.push(mvFeed(x, y, zAt(off)));
+      last = [x, y];
+    }
+    return last;
+  };
+  const closestOnRing = (
+    g: Ring, px: number, py: number,
+  ): { x: number; y: number; s: number } => {
+    let qx = Math.max(g.x0, Math.min(px, g.x1));
+    let qy = Math.max(g.y0, Math.min(py, g.y1));
+    if (qx > g.x0 && qx < g.x1 && qy > g.y0 && qy < g.y1) {
+      // Inside the ring bounds: snap to nearest edge.
+      const d = [qy - g.y0, g.x1 - qx, g.y1 - qy, qx - g.x0];
+      const m = Math.min(...d);
+      if (m === d[0]) qy = g.y0;
+      else if (m === d[1]) qx = g.x1;
+      else if (m === d[2]) qy = g.y1;
+      else qx = g.x0;
+    }
+    let s: number;
+    if (Math.abs(qy - g.y0) < 1e-9 && qx < g.x1) s = qx - g.x0;
+    else if (Math.abs(qx - g.x1) < 1e-9 && qy < g.y1) s = g.w + (qy - g.y0);
+    else if (Math.abs(qy - g.y1) < 1e-9 && qx > g.x0) s = g.w + g.h + (g.x1 - qx);
+    else s = 2 * g.w + g.h + (g.y1 - qy);
+    return { x: qx, y: qy, s };
+  };
+  const entries: ToolpathEntry[] = [];
+  const insets = rampentryRingInsets(
+    rec.pocket_width_mm, rec.tool_dia_mm, rec.stepover_mm);
+  for (let li = 0; li < rec.level_count; li++) {
+    const levelZ = li === rec.level_count - 1
+      ? zBot
+      : zTop - rec.actual_stepdown_mm * (li + 1);
+    const prevZ = zTop - rec.actual_stepdown_mm * li;
+    const entry: ToolpathEntry = {
+      operation: "pocket", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: li },
+      z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [],
+      notes: li === 0 ? [
+        `rampentry ramp entry: pocket ` +
+        `${rec.pocket_length_mm}x${rec.pocket_width_mm} depth ` +
+        `${rec.pocket_depth_mm} mm, ramp angle ${rec.angle_deg} deg ` +
+        `over entry run ${rec.entry_length_mm} mm per level along ` +
+        `the wall ring (perimeter ${rec.ring_perimeter_mm} mm), ` +
+        `${rec.level_count} levels at stepdown ` +
+        `${rec.actual_stepdown_mm} mm, ${rec.ring_count} clearing ` +
+        `rings at stepover ${rec.stepover_mm} mm, axial engagement ` +
+        `${rec.axial_per_dia_mm} mm per tool-dia of travel vs ` +
+        `plunge ${rec.plunge_angle_deg} deg (reduction ` +
+        `${rec.angle_reduction_deg} deg), recorded endmill dia ` +
+        `${rec.tool_dia_mm} mm` +
+        (rec.edge === "bottom"
+          ? ", side-B bottom pocket in the flipped frame" : ""),
+      ] : [],
+    };
+    for (const r of rects) {
+      const wall = ringOf(r, insets[0]!);
+      const [sx, sy] = pointAt(wall, 0);
+      entry.moves.push(mvRapid(sx, sy, clearanceZ));
+      entry.moves.push(mvFeed(sx, sy, prevZ));
+      // Ramp entry: descend one actual stepdown over
+      // the recorded entry run along the wall ring at
+      // the recorded angle, then flat around the ring.
+      emitAlong(entry, wall, 0, wall.perim,
+        (off) => off <= rec.entry_length_mm
+          ? prevZ + ((levelZ - prevZ) * off) / rec.entry_length_mm
+          : levelZ,
+        4, [rec.entry_length_mm]);
+      // Flatten the ramp segment at the level.
+      let cur = emitAlong(entry, wall, 0, rec.entry_length_mm,
+        () => levelZ, 4);
+      // Concentric clearing rings inward at the
+      // recorded stepover, each entered by a stepover
+      // feed from the previous ring.
+      for (const inset of insets.slice(1)) {
+        const g = ringOf(r, inset);
+        const q = closestOnRing(g, cur[0], cur[1]);
+        if (Math.hypot(q.x - cur[0], q.y - cur[1]) > 1e-6) {
+          entry.moves.push(mvFeed(q.x, q.y, levelZ));
+        }
+        cur = emitAlong(entry, g, q.s, g.perim, () => levelZ, Infinity);
+      }
+      entry.moves.push(mvRapid(cur[0], cur[1], clearanceZ));
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[], ctx?: ChamferCollisionCtx): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
@@ -2844,6 +3069,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   if ((layer.est as { trochoidalslot?: unknown } | undefined)
         ?.trochoidalslot !== undefined) {
     return buildTrochoidalSlot(
+      layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
+  }
+  // Ramp entry (v428rampentry): measured ramp entry
+  // + clearing rings replace generic pocket clearing
+  // on this layer, recorded endmill/angle only.
+  if ((layer.est as { rampentry?: unknown } | undefined)
+        ?.rampentry !== undefined) {
+    return buildRampEntry(
       layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
   }
   const toolR = tool.dia_mm / 2;

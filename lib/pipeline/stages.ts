@@ -2502,6 +2502,21 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.rampentry !== undefined) {
+            // Ramp entry pocket rects (v428rampentry)
+            // move with the census footprint.
+            f.rampentry = {
+              ...f.rampentry,
+              pockets_mm: f.rampentry.pockets_mm.map(([x0, y0, x1, y1]) => {
+                const [ax, ay] = pt(x0, y0);
+                const [bx, by] = pt(x1, y1);
+                return [
+                  pyRound(Math.min(ax, bx), 3), pyRound(Math.min(ay, by), 3),
+                  pyRound(Math.max(ax, bx), 3), pyRound(Math.max(ay, by), 3),
+                ] as [number, number, number, number];
+              }),
+            };
+          }
           if (f.outline_mm !== undefined) {
             const move = (poly: [number, number][]): [number, number][] =>
               poly.map(([x, y]) => {
@@ -3177,6 +3192,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               trochoidalslot: {
                 ...tr,
                 slots_mm: slots.map(([x0, y0, x1, y1]: [number, number, number, number]) => {
+                  const [ax, ay] = pt(x0, y0);
+                  const [bx, by] = pt(x1, y1);
+                  return [
+                    pyRound(Math.min(ax, bx), 3) + 0,
+                    pyRound(Math.min(ay, by), 3) + 0,
+                    pyRound(Math.max(ax, bx), 3) + 0,
+                    pyRound(Math.max(ay, by), 3) + 0,
+                  ];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.rampentry !== undefined) {
+          const rr = L.est.rampentry as unknown as Record<string, unknown>;
+          const pockets = rr.pockets_mm;
+          const finiteRect = (v: unknown): v is [number, number, number, number] =>
+            Array.isArray(v) && v.length === 4 &&
+            v.every((n) => Number.isFinite(n));
+          if (Array.isArray(pockets) && pockets.length >= 1 &&
+              pockets.every(finiteRect)) {
+            L.est = {
+              ...L.est,
+              rampentry: {
+                ...rr,
+                pockets_mm: pockets.map(([x0, y0, x1, y1]: [number, number, number, number]) => {
                   const [ax, ay] = pt(x0, y0);
                   const [bx, by] = pt(x1, y1);
                   return [

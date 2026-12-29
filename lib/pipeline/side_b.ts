@@ -1100,7 +1100,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         }
         const base =
           f.type === "pocket"
-            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : "POCKET"}_D${fmt(f.depth_mm)}`
+            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : "POCKET"}_D${fmt(f.depth_mm)}`
             : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
@@ -5039,6 +5039,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           bbox_mm: f.footprint_mm,
           loop_count: v ? 1 + v.outline.inners.length : 1,
           ...(f.trochoidalslot ? { trochoidalslot: f.trochoidalslot } : {}),
+          ...(f.rampentry ? { rampentry: f.rampentry } : {}),
         },
         side: "bottom",
         footprint_mm: f.footprint_mm,
@@ -5170,6 +5171,58 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `${rec.actual_pitch_mm} mm, radial engagement ` +
               `${rec.engagement_pct.toFixed(1)}% of tool dia vs ` +
               `full-width slot 100%, recorded endmill dia ` +
+              `${rec.tool_dia_mm} mm, before the side-B profile`,
+            side: "B",
+          });
+          continue;
+        }
+        // Ramp entry (v428rampentry): the recorded
+        // endmill flies the measured ramp entry +
+        // clearing rings side-B — never generic
+        // pocket/cavity split or another tool
+        // substituted.
+        if (f.rampentry) {
+          const rec = f.rampentry;
+          let tool = plan.tools.find((t) =>
+            t.kind === "endmill" &&
+            Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((t) => t.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              name: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          const ringMm = rec.level_count * rec.pockets_mm.length * (
+            rec.ring_count * rec.ring_perimeter_mm +
+            rec.entry_length_mm);
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: Math.round(
+              ringMm / Math.max(tool.feed_mm_s, 0.1) * 10) / 10,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `rampentry side-B ramp entry in the ` +
+              `flipped frame, depth ${fmt(f.depth_mm)} from the former ` +
+              `bottom face — ramp angle ${rec.angle_deg} deg over ` +
+              `entry run ${rec.entry_length_mm} mm per level, ` +
+              `${rec.ring_count} clearing rings, axial engagement ` +
+              `${rec.axial_per_dia_mm} mm per tool-dia vs plunge ` +
+              `${rec.plunge_angle_deg} deg, recorded endmill dia ` +
               `${rec.tool_dia_mm} mm, before the side-B profile`,
             side: "B",
           });

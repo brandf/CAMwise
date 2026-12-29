@@ -52,6 +52,7 @@ import type { WaterlineRecord } from "./waterline.ts";
 import type { FlowlineRecord } from "./flowline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
+import type { RampEntryRecord } from "./ramp_entry.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -155,6 +156,13 @@ export interface BottomFeature {
    * Absent elsewhere (generic bottom pocket
    * byte-identical). */
   trochoidalslot?: TrochoidalSlotRecord;
+  /** Ramp entry (v428rampentry): present only on a
+   * bottom pocket the opt-in classifier measured
+   * with a recorded endmill + ramp angle — the
+   * side-B layer carries it in est.rampentry and
+   * flies the measured ramp entry. Absent elsewhere
+   * (generic bottom pocket byte-identical). */
+  rampentry?: RampEntryRecord;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -3116,6 +3124,14 @@ export interface LayerEstimate {
    * (never invented, no substitution). Absent
    * elsewhere. */
   trochoidalslot?: TrochoidalSlotRecord;
+  /** Ramp entry (v428rampentry): present only on a
+   * RAMPENTRY pocket layer the opt-in classifier
+   * emitted (or a side-B bottom pocket layer) —
+   * measured pocket width/length/depth, recorded
+   * ramp angle/entry length vs plunge, clearing
+   * rings, and recorded config/crib endmill (never
+   * invented, no substitution). Absent elsewhere. */
+  rampentry?: RampEntryRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

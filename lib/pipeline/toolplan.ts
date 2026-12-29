@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4021,6 +4021,35 @@ function estTrochoidalSlot(
   }
   const rapidMm = rec.slots_mm.length * rec.level_count *
     (2 * clearanceGapMm(layer, st) + rec.slot_depth_mm);
+  return feedMm / feed + rapidMm / RAPID_MM_S;
+}
+
+/** Ramp entry (v428rampentry), as generated: per
+ * pocket per level the wall-ring ramp + flat ring,
+ * the ramp-segment flatten, and the concentric
+ * clearing rings at the recorded stepover, at feed;
+ * rapids between levels/pockets at clearance. */
+function estRampEntry(
+  layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
+): number {
+  const rec = layer.est.rampentry!;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const insets = rampentryRingInsets(
+    rec.pocket_width_mm, rec.tool_dia_mm, rec.stepover_mm);
+  let feedMm = 0;
+  for (const s of rec.pockets_mm) {
+    const dx = s[2] - s[0];
+    const dy = s[3] - s[1];
+    let ringsMm = 0;
+    for (const inset of insets) {
+      ringsMm += 2 * ((dx - 2 * inset) + (dy - 2 * inset));
+    }
+    feedMm += rec.level_count * (ringsMm +
+      rec.entry_length_mm +
+      rec.stepover_mm * Math.max(0, insets.length - 1));
+  }
+  const rapidMm = rec.pockets_mm.length * rec.level_count *
+    (2 * clearanceGapMm(layer, st) + rec.pocket_depth_mm);
   return feedMm / feed + rapidMm / RAPID_MM_S;
 }
 
@@ -29347,6 +29376,24 @@ export function planTools(
     }
   }
 
+  // Ramp entry layers (v428rampentry): the measured
+  // pocket + recorded endmill/angle are part of the
+  // design — a pocket layer naming a hostile record
+  // is unplannable, refused by name, never generic-
+  // pocketed or adaptive-cleared instead (generator/
+  // sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "pocket" || L.est.rampentry === undefined) continue;
+    const checked = validateRampEntryRecord(L.est.rampentry);
+    if ("error" in checked) {
+      return { plans: [], error: `rampentry layer ${L.layer} names no usable rampentry record (${checked.error}) — the measured pocket and recorded endmill/angle are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.pocket_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `rampentry layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.pocket_depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Ogee layers (v428ogeeedge): the measured S-curve
   // + recorded ogee bit are part of the design — a
   // layer naming no usable record is unplannable,
@@ -29798,6 +29845,17 @@ export function planTools(
       emSizes.push(rec.tool_dia_mm);
     }
   }
+  // Ramp entry (v428rampentry): the recorded
+  // endmill dia joins the candidate sizes (only when
+  // a rampentry layer exists — default plans
+  // unchanged); the pocket branch below forces it in
+  // every plan.
+  for (const L of layers) {
+    const rec = L.operation === "pocket" ? L.est.rampentry : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   const emTools = new Map(emSizes.map((d) => [d, makeEndmill(d, st)]));
   const holeDias = [...new Set(
     layers
@@ -30111,6 +30169,33 @@ export function planTools(
             `recorded endmill dia ${rec.tool_dia_mm} mm`,
             estMemo(`trochoidalslot|${li}|${tool.id}`,
               () => estTrochoidalSlot(L, tool, st))));
+        } else if (op === "pocket" && L.est.rampentry !== undefined) {
+          // Ramp entry (v428rampentry): the recorded
+          // endmill flies the measured ramp entry +
+          // clearing rings in every plan — never
+          // generic pocket clearing, adaptive morph, a
+          // finish/rest pair, or another tool
+          // substituted. A candidate set without the
+          // recorded dia dies.
+          const rec = L.est.rampentry;
+          const tool = [...emSet]
+            .map((d) => emTools.get(d)!)
+            .find((t) => Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            ok = false;
+            break;
+          }
+          assigned.push(entry(tool, "rough",
+            `rampentry ramp entry: angle ${rec.angle_deg} deg over ` +
+            `entry run ${rec.entry_length_mm} mm per level (wall ring ` +
+            `${rec.ring_perimeter_mm} mm), ${rec.level_count} levels at ` +
+            `stepdown ${rec.actual_stepdown_mm} mm, ${rec.ring_count} ` +
+            `clearing rings at stepover ${rec.stepover_mm} mm, axial ` +
+            `engagement ${rec.axial_per_dia_mm} mm per tool-dia vs ` +
+            `plunge ${rec.plunge_angle_deg} deg, recorded endmill dia ` +
+            `${rec.tool_dia_mm} mm`,
+            estMemo(`rampentry|${li}|${tool.id}`,
+              () => estRampEntry(L, tool, st))));
         } else if (op === "pocket") {
           // B3: no standard endmill admits this pocket — record
           // the skip and move on; it never kills a candidate.
@@ -31515,7 +31600,8 @@ export function planTools(
             ...(e.rest ? { rest: e.rest } : {}),
             ...(e.dogbone_relief ? { dogbone_relief: e.dogbone_relief } : {}),
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
-              e._L.est.trochoidalslot === undefined
+              e._L.est.trochoidalslot === undefined &&
+              e._L.est.rampentry === undefined
               ? {
                   clearing: "adaptive" as const,
                   ...(st.adaptive_engagement_mm != null
@@ -31531,7 +31617,8 @@ export function planTools(
               : {}),
             tabs: tabsMemo(e._L),
             note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
-              e._L.est.trochoidalslot === undefined
+              e._L.est.trochoidalslot === undefined &&
+              e._L.est.rampentry === undefined
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
               : e.note) +
               (restNaming.has(e) ? `; ${restNaming.get(e)!.detail}` : ""),

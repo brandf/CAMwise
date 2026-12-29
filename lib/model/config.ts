@@ -730,6 +730,30 @@ export interface TrochoidalslotFlyConfig {
   stepdown_mm?: number;
 }
 
+/** Ramp entry fly (v428rampentry): opt-in only —
+ * absent/false = prior classification byte-identical
+ * (generic pocket clearing, entry ramp unmeasured).
+ * fly=true asks the classifier to measure a blind
+ * rectangular pocket and fly a ramp entry along the
+ * wall ring at a recorded angle before clearing
+ * rings + profile with a recorded endmill: name it
+ * here (dia_mm) or record endmills in the tool crib
+ * (largest fitting the pocket territory). Optional
+ * angle_deg (1..6; absent 3), stepdown_mm
+ * (dia/8..dia; absent dia/2) and stepover_mm
+ * (dia/4..dia/2; absent dia/2). Tool data is NEVER
+ * invented and no silent substitution; no fitting
+ * endmill / entry longer than the wall ring names
+ * rampentry_not_flown and the generic pocket
+ * stands. */
+export interface RampentryFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  angle_deg?: number;
+  stepdown_mm?: number;
+  stepover_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1548,6 +1572,12 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies narrow
    * slots with a config/crib endmill. */
   trochoidalslot?: TrochoidalslotFlyConfig | false;
+  /** Ramp entry fly opt-in (v428rampentry):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies
+   * blind pockets with a config/crib endmill at a
+   * recorded ramp angle. */
+  rampentry?: RampentryFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1936,6 +1966,9 @@ export interface RunConfig {
   /** Trochoidal slot fly opt-in (v428trochoidalslot),
    * same shape as Preferences.trochoidalslot. */
   trochoidalslot?: TrochoidalslotFlyConfig | false;
+  /** Ramp entry fly opt-in (v428rampentry),
+   * same shape as Preferences.rampentry. */
+  rampentry?: RampentryFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2207,6 +2240,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   trochoidalslot_fly?: TrochoidalslotFlyConfig;
+  /** Ramp entry fly (v428rampentry): present only
+   * when config/preferences opt in with fly=true —
+   * absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  rampentry_fly?: RampentryFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
