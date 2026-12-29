@@ -730,6 +730,28 @@ export interface SpotdrillFlyConfig {
   spot_dia_mm?: number;
 }
 
+/** Precision reaming after drill (v428reamerfinish):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (holes drilled at final dia, left
+ * as-drilled). fly=true asks the classifier to drill
+ * each eligible hole (dia 3..12) UNDERSIZE leaving a
+ * measured radial stock allowance, then finish with a
+ * recorded reamer of exactly the hole dia: name it
+ * here (dia_mm) or record a reamer RM<dia> in the
+ * tool crib. Optional drill_dia_mm records the
+ * undersize drill, optional stock_mm the radial
+ * allowance (absent both, a crib drill in band or
+ * the 0.15 mm default). Tool data is NEVER invented
+ * and an endmill/drill is never substituted for the
+ * reamer; no matching reamer names
+ * reamerfinish_not_flown and the plain drill stands. */
+export interface ReamerfinishFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  drill_dia_mm?: number;
+  stock_mm?: number;
+}
+
 /** Helical bore interpolation fly (v428helicalbore):
  * opt-in only — absent/false = prior classification
  * byte-identical (generic bore helices at tool
@@ -1691,6 +1713,12 @@ export interface Preferences {
    * hole before its drill with a config/crib spot
    * drill. */
   spotdrill?: SpotdrillFlyConfig | false;
+  /** Reamer finish fly opt-in (v428reamerfinish):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} drills undersize +
+   * reams each eligible hole with a config/crib
+   * reamer. */
+  reamerfinish?: ReamerfinishFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2112,6 +2140,12 @@ export interface RunConfig {
   /** Spot drill fly opt-in (v428spotdrill), same
    * shape as Preferences.spotdrill. */
   spotdrill?: SpotdrillFlyConfig | false;
+  /** Reamer finish fly opt-in (v428reamerfinish):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} drills undersize +
+   * reams each eligible hole with a config/crib
+   * reamer. */
+  reamerfinish?: ReamerfinishFlyConfig | false;
   /** Helical bore fly opt-in (v428helicalbore),
    * same shape as Preferences.helicalbore. */
   helicalbore?: HelicalboreFlyConfig | false;
@@ -2401,6 +2435,11 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   spotdrill_fly?: SpotdrillFlyConfig;
+  /** Reamer finish fly (v428reamerfinish): present
+   * only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  reamerfinish_fly?: ReamerfinishFlyConfig;
   /** Helical bore fly (v428helicalbore): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

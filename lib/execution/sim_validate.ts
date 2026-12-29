@@ -1454,7 +1454,11 @@ export function buildStockOverlay(
       const entry = entries.find((e) => e.layer === l.layer && e.operation === "profile");
       const r = entry ? toolRadiusById.get(entry.tool_id) ?? 0 : 0;
       profileMasks.push({ part: p, layer: l.layer, mask, toolR: r, loops: l.loops });
-    } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore") {
+    } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore" || l.operation === "reamerfinish") {
+      // Reamer finish (v428reamerfinish): the reamer
+      // layer's disc is the final hole void — the
+      // undersize drill void alone would read the
+      // stock annulus the reamer removes as oopsie.
       const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
       // ONE void per layer, even-odd over ALL its loops. The old
       // code pushed one void per loop and solidIntervalsAt

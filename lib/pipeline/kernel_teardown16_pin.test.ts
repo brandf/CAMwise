@@ -327,6 +327,12 @@ const TRACKED: Record<string, number> = {
   "lib/pipeline/trochoidal_slot.test.ts": 1,
   "lib/pipeline/vent_slot.test.ts": 1,
   "lib/pipeline/waterline.test.ts": 1,
+  // v428reamerfinish: spot_drill (landed on base
+  // 46692540 unclassified) + reamer_finish, both
+  // tracked teardown from birth at the shared
+  // classify helper's classifyStep(kernel, ...).
+  "lib/pipeline/spot_drill.test.ts": 1,
+  "lib/pipeline/reamer_finish.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the

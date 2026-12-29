@@ -384,6 +384,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^BR(\d+\.\d+)R(\d+\.\d+)$/, kind: "bull-nose", param: "corner_radius_mm" },
   { re: /^VB(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "v-bit", param: "angle_deg" },
   { re: /^SD(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "spot-drill", param: "angle_deg" },
+  { re: /^RM(\d+\.\d+)$/, kind: "reamer" },
   { re: /^RB(\d+\.\d+)R(\d+\.\d+)$/, kind: "radius-bit", param: "radius_mm" },
   { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
   { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
@@ -445,7 +446,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), SD<angle>-<dia> (spot-drill), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove) or FJ<dia>W<width>H<height> (fingerjoint) or HL<dia>W<width>H<height> (halflap) or RA<dia>W<width>H<height> (rabbet) or MT<dia>W<width>H<height> (bridle), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), SD<angle>-<dia> (spot-drill), RM<dia> (reamer), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove) or FJ<dia>W<width>H<height> (fingerjoint) or HL<dia>W<width>H<height> (halflap) or RA<dia>W<width>H<height> (rabbet) or MT<dia>W<width>H<height> (bridle), e.g. EM6.35`,
   );
 }
 

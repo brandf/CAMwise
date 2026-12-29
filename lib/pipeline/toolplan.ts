@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord,
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord, validateReamerFinishRecord,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -1937,6 +1937,48 @@ export function makeSpotDrillPlanTool(
     tool_number: 0,
     ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
     holder: holderFor(st, d, rec.tool_dia_mm),
+  };
+}
+
+/** A reamer plan tool, from the layer's est record
+ * (v428reamerfinish): id RM<dia> mirroring the crib
+ * form. The kind stays reamer — an endmill/drill is
+ * never silently substituted. Rates mirror
+ * makeSpotDrillPlanTool (plunge is the rate; a reamer
+ * feeds slower than a drill of the same dia). */
+export function makeReamerPlanTool(
+  rec: { reamer_dia_mm: number },
+  st: ToolplanSettings,
+): PlanTool {
+  const id = `RM${pyFormatFixed(rec.reamer_dia_mm, 2)}`;
+  const d = toolDefaultsFor(st, [id]);
+  const sources: DefaultsSourceMap = {};
+  let plunge = d.plunge_mm_s ?? d.feed_mm_s ?? st.plunge_mm_s;
+  const plungeSource = d.sources.plunge_mm_s ?? d.sources.feed_mm_s
+    ?? (st.plunge_mm_s !== null ? "config" as ToolDefaultsSource : undefined);
+  if (plunge === null || plunge === undefined) {
+    plunge = Math.min(8.0, Math.max(3.0, 1.0 * rec.reamer_dia_mm));
+  } else if (plungeSource) {
+    sources.feed_mm_s = plungeSource;
+    sources.plunge_mm_s = plungeSource;
+  }
+  const spindle = d.spindle_rpm ?? st.spindle_rpm;
+  if (d.sources.spindle_rpm) sources.spindle_rpm = d.sources.spindle_rpm;
+  const stepdown = Math.min(d.stepdown_mm ?? st.stepdown_mm, 0.5 * rec.reamer_dia_mm);
+  if (d.sources.stepdown_mm) sources.stepdown_mm = d.sources.stepdown_mm;
+  return {
+    id,
+    kind: "reamer",
+    dia_mm: pyRound(rec.reamer_dia_mm, 4),
+    name: `Reamer ${pyFormatFixed(rec.reamer_dia_mm, 2)} mm`,
+    feed_mm_s: pyRound(plunge, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(spindle),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: 0.0,
+    tool_number: 0,
+    ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
+    holder: holderFor(st, d, rec.reamer_dia_mm),
   };
 }
 
@@ -22878,7 +22920,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, spotdrill: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, flowline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, spotdrill: 0, drill: 0, reamerfinish: 0.5, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, flowline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22888,7 +22930,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "spot-drill" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "spot-drill" | "reamer" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -29462,7 +29504,20 @@ export function planTools(
     const rec = checked.record;
     const drill = layers.find((q) =>
       q.operation === "drill" &&
-      Math.abs((q.diameter ?? 0) - rec.hole_dia_mm) <= 0.05 &&
+      (Math.abs((q.diameter ?? 0) - rec.hole_dia_mm) <= 0.05 ||
+        // Reamer finish (v428reamerfinish): the spot
+        // locates the UNDERSIZE drill a reamer layer
+        // names for this hole dia at these centres.
+        layers.some((w) => w.operation === "reamerfinish" &&
+          w.est.reamerfinish !== undefined &&
+          Math.abs(w.est.reamerfinish.hole_dia_mm -
+            rec.hole_dia_mm) <= 0.05 &&
+          Math.abs(w.est.reamerfinish.drill_dia_mm -
+            (q.diameter ?? 0)) <= 0.05 &&
+          w.est.reamerfinish.centres_mm.some(([cx, cy]) =>
+            rec.centres_mm.some(([sx, sy]) =>
+              Math.abs(cx - sx) <= 0.05 &&
+              Math.abs(cy - sy) <= 0.05)))) &&
       Math.abs((q.cut_depth ?? 0) - rec.hole_depth_mm) <= 0.05 &&
       Math.abs((q.start_depth ?? 0) - rec.start_depth_mm) <= 0.05 &&
       (q.centres ?? []).some(([x, y]) =>
@@ -29470,6 +29525,40 @@ export function planTools(
           Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05)));
     if (!drill) {
       return { plans: [], error: `spotdrill layer ${L.layer} record hole dia/depth/start ${rec.hole_dia_mm}/${rec.hole_depth_mm}/${rec.start_depth_mm} at ${JSON.stringify(rec.centres_mm)} matches no drill layer — the spot locates no measured drill; re-plan from the STEP` };
+    }
+  }
+
+  // Reamer finish layers (v428reamerfinish): the
+  // measured hole + undersize drill + recorded reamer
+  // are part of the design — a reamerfinish layer
+  // naming a hostile record is unplannable, refused by
+  // name, never flown with an endmill/drill instead
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "reamerfinish") continue;
+    const checked = validateReamerFinishRecord(L.est.reamerfinish);
+    if ("error" in checked) {
+      return { plans: [], error: `reamerfinish layer ${L.layer} names no usable reamerfinish record (${checked.error}) — the measured hole, undersize drill and recorded reamer are part of the design` };
+    }
+    if (Math.abs((L.diameter ?? 0) - checked.record.hole_dia_mm) > 0.05 ||
+        Math.abs((L.cut_depth ?? 0) - checked.record.hole_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0) - checked.record.start_depth_mm) > 0.05) {
+      return { plans: [], error: `reamerfinish layer ${L.layer} dia/start/cut ${L.diameter}/${L.start_depth}/${L.cut_depth} do not match the record hole dia/start/depth ${checked.record.hole_dia_mm}/${checked.record.start_depth_mm}/${checked.record.hole_depth_mm} — re-plan from the STEP` };
+    }
+    // The reamer finishes a specific undersize drill:
+    // a drill layer at the record centres must carry
+    // the record drill dia/depth/start.
+    const rec = checked.record;
+    const drill = layers.find((q) =>
+      q.operation === "drill" &&
+      Math.abs((q.diameter ?? 0) - rec.drill_dia_mm) <= 0.05 &&
+      Math.abs((q.cut_depth ?? 0) - rec.hole_depth_mm) <= 0.05 &&
+      Math.abs((q.start_depth ?? 0) - rec.start_depth_mm) <= 0.05 &&
+      (q.centres ?? []).some(([x, y]) =>
+        rec.centres_mm.some(([cx, cy]) =>
+          Math.abs(x - cx) <= 0.05 && Math.abs(y - cy) <= 0.05)));
+    if (!drill) {
+      return { plans: [], error: `reamerfinish layer ${L.layer} record drill dia/depth/start ${rec.drill_dia_mm}/${rec.hole_depth_mm}/${rec.start_depth_mm} at ${JSON.stringify(rec.centres_mm)} matches no undersize drill layer — the reamer finishes no measured drill; re-plan from the STEP` };
     }
   }
 
@@ -30256,8 +30345,12 @@ export function planTools(
     const cap = toolCapMm(L, partMinDim, st);
     const boreable = emSizes.some((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05 && (cap === null || d <= cap + 1e-9));
     // Measured peck cycle (v428peckdrill): the recorded
-    // drill is part of the design — never bored.
-    if (!boreable || L.est.peckdrill !== undefined) {
+    // drill is part of the design — never bored. The
+    // undersize drill a reamer layer depends on
+    // (v428reamerfinish) likewise drills, never bores.
+    if (!boreable || L.est.peckdrill !== undefined ||
+        layers.some((w) => w.operation === "reamerfinish" &&
+          w.depends_on === L.layer)) {
       forcedDrillDias.add(pyRound(dia, 3));
     }
   }
@@ -30363,6 +30456,18 @@ export function planTools(
           assigned.push(entry(tool, "spot-drill",
             `spotdrill spot before drill: spot dia ${rec.spot_dia_mm} mm depth ${rec.spot_depth_mm} mm angle ${rec.angle_deg} deg, spot/hole ratio ${rec.spot_ratio.toFixed(2)} for hole dia ${rec.hole_dia_mm} mm, recorded spot drill dia ${rec.tool_dia_mm} mm`,
             n * ((rec.start_depth_mm + rec.spot_depth_mm) / plunge + 1)));
+        } else if (op === "reamerfinish") {
+          // Reamer finish (v428reamerfinish): the
+          // recorded reamer finishes each hole after
+          // its undersize drill in every plan — never
+          // an endmill/drill, never another tool.
+          const rec = L.est.reamerfinish!;
+          const tool = makeReamerPlanTool(rec, st);
+          const plunge = Math.max(tool.plunge_mm_s, 0.1);
+          const n = Math.max(1, rec.centres_mm.length);
+          assigned.push(entry(tool, "reamer",
+            `reamerfinish reamer finish after undersize drill: drill dia ${rec.drill_dia_mm} mm leaves radial stock ${rec.radial_stock_mm} mm, recorded reamer dia ${rec.reamer_dia_mm} mm finishes hole dia ${rec.hole_dia_mm} mm depth ${rec.hole_depth_mm} mm`,
+            n * ((rec.start_depth_mm + rec.hole_depth_mm) / plunge + 1)));
         } else if (op === "drill") {
           const dia = e.hole_dia_mm ?? L.diameter ?? 0;
           if (L.est.helicalbore !== undefined) {

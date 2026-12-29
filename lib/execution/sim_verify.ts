@@ -2610,6 +2610,94 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               res.note = `spotdrill: hole dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, spot dia ${rec.spot_dia_mm} depth ${rec.spot_depth_mm} angle ${rec.angle_deg} ratio ${rec.spot_ratio.toFixed(2)}, recorded spot drill declared from the validated record, spot before drill`;
             }
           }
+        } else if (op === "reamerfinish") {
+          // Flown reamer finish (v428reamerfinish):
+          // hostile record / wrong tool / reamer moves
+          // or sequence not matching the record fail by
+          // name; the declaration is the final hole disc
+          // floored at the measured depth (fillDisc,
+          // from the validated record — never the
+          // moves), so a deeper/wider plunge still
+          // reads as gouge and an unreamed stock annulus
+          // probes uncut.
+          const rec = jl.reamerfinish;
+          if (jl.reamerfinish_hostile || !rec) {
+            fail("reamerfinish_record_missing",
+              `reamerfinish layer ${jl.layer}: ${jl.reamerfinish_hostile ?? "no usable est.reamerfinish record"} — refusing to declare a guessed reamer finish; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || tool.kind !== "reamer" ||
+                Math.abs(tool.diameterMm - rec.reamer_dia_mm) > 0.05) {
+              fail("reamerfinish_tool_mismatch",
+                `layer ${jl.layer} reamerfinish record names a reamer dia ${rec.reamer_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching reamer"} — the verifier checks the recorded reamer, never a substituted endmill/drill`);
+            } else {
+              const zTop = entry!.z_top_mm;
+              const floorZ = zTop - rec.hole_depth_mm;
+              const ops = tp.operations ?? [];
+              const reamerIdx = ops.indexOf(entry as never);
+              for (const [cx, cy] of rec.centres_mm) {
+                fillDisc(
+                  grid, F, cx, cy, rec.hole_dia_mm / 2, floorZ, true,
+                );
+                const feeds = entry!.moves.filter((m) => {
+                  const e = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  return m.t === "feed" &&
+                    Math.abs(e.x - cx) < 0.05 && Math.abs(e.y - cy) < 0.05;
+                });
+                const feedZ = feeds.map((m) =>
+                  ((m as { end?: { z: number } }).end ??
+                    (m as unknown as { z: number })).z);
+                if (feeds.length !== 1 || Math.abs(feedZ[0]! - floorZ) > 0.05) {
+                  fail("reamerfinish_moves_mismatch",
+                    `layer ${jl.layer} reamer plunges at (${cx},${cy}) are ${JSON.stringify(feedZ)} but the record measured one plunge to floor Z ${floorZ} (hole depth ${rec.hole_depth_mm} mm below the opening) — re-plan from the STEP`);
+                }
+                // Sequence: the undersize drill feed at
+                // this centre (drill tool dia = record
+                // drill dia) must precede the reamer.
+                const drillIdxs = ops
+                  .map((o, i) => ({ o, i }))
+                  .filter(({ o }) => {
+                    if (o.operation !== "drill") return false;
+                    const dt = tools.get(o.tool_id);
+                    if (!dt || Math.abs(dt.diameterMm -
+                        rec.drill_dia_mm) > 0.05) return false;
+                    return o.moves.some((m) => {
+                      const e = (m as { end?: { x: number; y: number } }).end ??
+                        (m as unknown as { x: number; y: number });
+                      return m.t === "feed" &&
+                        Math.abs(e.x - cx) < 0.05 &&
+                        Math.abs(e.y - cy) < 0.05;
+                    });
+                  })
+                  .map(({ i }) => i);
+                if (!drillIdxs.length ||
+                    Math.min(...drillIdxs) > reamerIdx) {
+                  fail("reamerfinish_sequence",
+                    `layer ${jl.layer} reamer at (${cx},${cy}) does not follow its undersize drill dia ${rec.drill_dia_mm} mm (reamer operation ${reamerIdx}, drill operations ${JSON.stringify(drillIdxs)}) — the drill must leave the stock before the reamer finishes it`);
+                }
+                // Probes: centre floor + mid-stock annulus
+                // (the material only the reamer removes).
+                const rMid = (rec.drill_dia_mm + rec.hole_dia_mm) / 4;
+                for (const [px, py] of [
+                  [cx, cy],
+                  [cx + rMid, cy], [cx - rMid, cy],
+                  [cx, cy + rMid], [cx, cy - rMid],
+                ] as [number, number][]) {
+                  const h = heightAt(grid, px, py);
+                  res.probes++;
+                  if (h > floorZ + tol) {
+                    res.failed++;
+                    if (h - floorZ > res.worst_mm) {
+                      res.worst_mm = h - floorZ;
+                    }
+                  }
+                }
+              }
+              res.note = `reamerfinish: hole dia ${rec.hole_dia_mm} depth ${rec.hole_depth_mm}, undersize drill dia ${rec.drill_dia_mm} radial stock ${rec.radial_stock_mm} mm, recorded reamer dia ${rec.reamer_dia_mm} declared from the validated record, reamer after drill`;
+            }
+          }
         } else if (op === "countersink") {
           // Flown countersink (v428countersinkfly): the
           // intended surface is the design cone annulus

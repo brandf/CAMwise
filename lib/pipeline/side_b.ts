@@ -5084,6 +5084,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           side: "bottom",
         });
       }
+      const reamerLayerName = f.reamerfinish
+        ? x.layerName.replace("_DRILL_", "_REAMERFINISH_")
+        : undefined;
       newLayers.push({
         layer: x.layerName,
         part: x.part,
@@ -5092,17 +5095,43 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         cut_depth: r3(f.depth_mm),
         segment_count: 1,
         centres: f.centre_mm ? [f.centre_mm] : [],
-        diameter: f.dia_mm,
+        // Reamer finish (v428reamerfinish): side-B
+        // drills UNDERSIZE, the reamer layer below
+        // finishes to final dia.
+        diameter: f.reamerfinish
+          ? f.reamerfinish.drill_dia_mm : f.dia_mm,
         ...(spotLayerName
           ? { depends_on: spotLayerName }
           : parent ? { depends_on: parent.layerName } : {}),
         est: {
-          depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm,
+          depth_mm: r3(f.depth_mm), hole_count: 1,
+          hole_dia_mm: f.reamerfinish
+            ? f.reamerfinish.drill_dia_mm : f.dia_mm,
           ...(f.peckdrill ? { peckdrill: f.peckdrill } : {}),
           ...(f.helicalbore ? { helicalbore: f.helicalbore } : {}),
         },
         side: "bottom",
       });
+      if (f.reamerfinish && reamerLayerName) {
+        // Reamer finish (v428reamerfinish): the side-B
+        // reamer layer flies after its undersize drill.
+        newLayers.push({
+          layer: reamerLayerName,
+          part: x.part,
+          operation: "reamerfinish",
+          start_depth: r3(f.reamerfinish.start_depth_mm),
+          cut_depth: r3(f.reamerfinish.hole_depth_mm),
+          segment_count: 1,
+          centres: f.centre_mm ? [f.centre_mm] : [],
+          diameter: f.reamerfinish.hole_dia_mm,
+          depends_on: x.layerName,
+          est: {
+            depth_mm: r3(f.reamerfinish.hole_depth_mm),
+            reamerfinish: f.reamerfinish,
+          },
+          side: "bottom",
+        });
+      }
     }
   }
   job.layers.push(...newLayers);
@@ -5461,7 +5490,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // add it (toolplan makeDrill shape via ensure
         // path is endmill-only, so clone rates from the
         // smallest plan tool); never bore it.
-        let picked = pickDrillTool(plan, f.dia_mm ?? 0);
+        let picked = pickDrillTool(
+          plan,
+          f.reamerfinish ? f.reamerfinish.drill_dia_mm
+            : f.dia_mm ?? 0);
         if (f.helicalbore) {
           // Helical bore (v428helicalbore): recorded
           // endmill bores at the recorded pitch side-B
@@ -5488,11 +5520,14 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           }
           picked = { tool, kind: "bore" };
         }
-        if (f.peckdrill && picked?.kind !== "drill") {
+        if ((f.peckdrill || f.reamerfinish) &&
+            picked?.kind !== "drill") {
           const base = [...plan.tools]
             .sort((a, b) => a.dia_mm - b.dia_mm)[0];
           if (!base) continue;
-          const dia = f.dia_mm ?? f.peckdrill.tool_dia_mm;
+          const dia = f.reamerfinish
+            ? f.reamerfinish.drill_dia_mm
+            : f.dia_mm ?? f.peckdrill!.tool_dia_mm;
           const tool = {
             ...base,
             id: `D${fmt(dia)}`,
@@ -5594,13 +5629,59 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                 `${f.peckdrill.peck_increment_mm} mm, retract ` +
                 `${f.peckdrill.retract_mm} mm, recorded drill; `
               : "") +
-            `side-B bottom drill D${fmt(f.dia_mm ?? 0)} in the flipped frame, depth ` +
+            `side-B bottom drill D${fmt(f.reamerfinish ? f.reamerfinish.drill_dia_mm : f.dia_mm ?? 0)} in the flipped frame, depth ` +
             `${fmt(f.depth_mm)}` +
             (f.start_depth_mm
               ? ` from the side-B pocket floor (start depth ${fmt(f.start_depth_mm)})`
               : " from the former bottom face"),
           side: "B",
         });
+        if (f.reamerfinish) {
+          // Reamer finish (v428reamerfinish): recorded
+          // reamer only — add it to the plan if absent
+          // (clone rates from the smallest plan tool,
+          // like the spot drill path); never an
+          // endmill/drill. Added after the undersize
+          // drill so tool grouping keeps drill ahead.
+          const rec = f.reamerfinish;
+          const reamerId = `RM${fmt(rec.reamer_dia_mm)}`;
+          let reamerTool = plan.tools.find((t) => t.id === reamerId);
+          if (!reamerTool) {
+            const base = [...plan.tools]
+              .sort((a, b) => a.dia_mm - b.dia_mm)[0];
+            if (!base) continue;
+            reamerTool = {
+              ...base,
+              id: reamerId,
+              kind: "reamer" as const,
+              dia_mm: rec.reamer_dia_mm,
+              name: `Reamer ${fmt(rec.reamer_dia_mm)} mm`,
+              stepover_mm: 0,
+            };
+            delete (reamerTool as { peck?: boolean }).peck;
+            delete (reamerTool as { angle_deg?: number }).angle_deg;
+            plan.tools.push(reamerTool);
+          }
+          added.push({
+            layer: x.layerName.replace("_DRILL_", "_REAMERFINISH_"),
+            operation: "reamerfinish",
+            kind: "reamer",
+            tool_id: reamerTool.id,
+            seconds: r1(
+              (rec.start_depth_mm + rec.hole_depth_mm) /
+                Math.max(reamerTool.plunge_mm_s, 0.1) + 1),
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `reamerfinish side-B reamer finish after undersize ` +
+              `drill: drill dia ${rec.drill_dia_mm} mm leaves radial ` +
+              `stock ${rec.radial_stock_mm} mm, recorded reamer dia ` +
+              `${rec.reamer_dia_mm} mm; side-B bottom hole in the ` +
+              `flipped frame`,
+            side: "B",
+          });
+        }
       }
     }
 
