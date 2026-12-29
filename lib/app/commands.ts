@@ -761,8 +761,12 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
     // Jobs written before the path was recorded: re-probe
     // the STEP's solid count.
     const kernel = await createKernel();
-    const n = countSolids(kernel, stepSource);
-    pathKind = n === 1 ? "single" : "multi";
+    try {
+      const n = countSolids(kernel, stepSource);
+      pathKind = n === 1 ? "single" : "multi";
+    } finally {
+      kernel[Symbol.dispose]();
+    }
   }
   const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
   progress(`rerun ${jobDir} — ${pathKind}-part path (${script})`);

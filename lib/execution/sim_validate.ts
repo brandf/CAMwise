@@ -70,7 +70,7 @@ import {
   CHUNK_COLS, MAX_INTERVALS,
   gridColumnInterval,
   readChunkIntervals,
-  type ChunkIntervals, type SimGrid,
+  type SimGrid,
 } from "./sim_grid.ts";
 
 // ---------------------------------------------------------------- types
@@ -5191,90 +5191,9 @@ export function buildStockOverlay(
 
 // ---------------------------------------------------------------- classify
 
-/** Subtract [lo, hi] from a sorted interval list (in place,
- * returns the surviving intervals). */
-function subtractInterval(list: [number, number][], lo: number, hi: number): [number, number][] {
-  const out: [number, number][] = [];
-  for (const [a, b] of list) {
-    if (hi <= a || lo >= b) { out.push([a, b]); continue; }
-    if (lo > a) out.push([a, lo]);
-    if (hi < b) out.push([hi, b]);
-  }
-  return out;
-}
-
-/** The solid's intervals at a column: [0, height] minus the
- * voids covering it — the height is the sculpted top where a
- * finish surface covers the column (V4.15 topHeights), else
- * the part's flat height. A void with a per-column floor (loAt,
- * the floor fillet) subtracts from its fillet surface at this
- * column, not from the flat floor. */
-function solidIntervalsAt(
-  overlay: StockOverlay,
-  voidsByPart: OverlayVoid[][],
-  part: number,
-  col: number,
-): [number, number][] {
-  const H = Math.min(
-    overlay.parts[part]!.heightMm,
-    overlay.topHeights.length ? overlay.topHeights[col]! : Infinity,
-  );
-  let list: [number, number][] = H > 0 ? [[0, H]] : [];
-  for (const v of voidsByPart[part] ?? []) {
-    if (!voidMaskAt(v, col, overlay.nx, overlay.ny)) continue;
-    // A void's floor is per-column when it has one: the fillet
-    // surface (loAt, V4.17) or the V-groove surface (loMap,
-    // V4.16); every other void is a flat [loMm, hiMm] band.
-    // (A void carries at most one of the two.)
-    const lo = voidLoAt(v, col, overlay.nx, overlay.ny);
-    list = subtractInterval(list, lo, voidHiAt(v, col, overlay.nx, overlay.ny));
-    if (!list.length) break;
-  }
-  return list;
-}
-
-/** Live sim intervals at a column, read from a chunk's SoA
- * planes (the §11 interface — never a height). Empty slots
- * (lo > hi) are skipped. An unallocated chunk is solid stock. */
-function simIntervalsAt(iv: ChunkIntervals, topMm: number, localCol: number): [number, number][] {
-  const out: [number, number][] = [];
-  if (!iv.allocated) {
-    out.push([0, topMm]);
-    return out;
-  }
-  if (iv.tier === 0) {
-    const hi = iv.planes[0]![localCol]!;
-    if (hi > 0) out.push([0, hi]);
-    return out;
-  }
-  for (let s = 0; s < iv.depth; s++) {
-    const lo = iv.planes[2 * s]![localCol]!;
-    const hi = iv.planes[2 * s + 1]![localCol]!;
-    if (lo <= hi && hi > lo) out.push([lo, hi]);
-  }
-  return out;
-}
-
 /** Overlap length of two intervals (0 when disjoint). */
 function overlapLen(a: [number, number], b: [number, number]): number {
   return Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0]));
-}
-
-/** Whether two columns' filled intervals overlap in Z (the
- * flood-fill connectivity test, design §2.4). The union spans
- * decide disjointness exactly; the per-interval check runs
- * only when either column holds more than one interval. */
-function columnsConnected(
-  a: [number, number][], b: [number, number][],
-): boolean {
-  if (!a.length || !b.length) return false;
-  let aLo = Infinity, aHi = -Infinity, bLo = Infinity, bHi = -Infinity;
-  for (const [lo, hi] of a) { aLo = Math.min(aLo, lo); aHi = Math.max(aHi, hi); }
-  for (const [lo, hi] of b) { bLo = Math.min(bLo, lo); bHi = Math.max(bHi, hi); }
-  if (Math.max(aLo, bLo) >= Math.min(aHi, bHi)) return false;
-  if (a.length === 1 && b.length === 1) return true;
-  for (const ia of a) for (const ib of b) if (overlapLen(ia, ib) > 0) return true;
-  return false;
 }
 
 /** Whether a tab zone's below-thickness core columns sever it
@@ -5460,6 +5379,58 @@ export function validateStock(
   // fine grid ~280 MB).
   const oopsieAgg = overlay.parts.map(() => ({ maxRun: 0, count: 0 }));
   fillLo.fill(topMm);
+  // Allocation-lean classification (v428heavysuitemem): the
+  // per-column sim/solid/runs interval lists live in reused
+  // scratch pair buffers, not fresh [number, number][] arrays.
+  // The allocating form churned ~3 arrays + tuples per column
+  // over the whole grid and the lazy heap peaked at the sum
+  // (fingerjoint bottom sheet 360x220 @0.1mm: validateStock
+  // classification +1.74 GB RSS, suite OOM-killed solo at
+  // 5.3 GB in its bottom e2e). Arithmetic and accumulation
+  // order are unchanged — same intervals, same subtraction
+  // order, same sums; only the storage is reused.
+  let simBuf = new Float64Array(64);
+  let solidBuf = new Float64Array(256);
+  let runBuf = new Float64Array(256);
+  const growPairs = (
+    buf: Float64Array<ArrayBuffer>, pairs: number,
+  ): Float64Array<ArrayBuffer> => {
+    if (pairs * 2 <= buf.length) return buf;
+    const next = new Float64Array(Math.max(buf.length * 2, pairs * 2));
+    next.set(buf);
+    return next;
+  };
+  // Subtract [a, b] from the runs in runBuf[0..runN), in place,
+  // replicating the old splice semantics piece for piece.
+  // Returns the new run count; coveredOut[0] accumulates the
+  // overlapped length in the old iteration order when given.
+  const subtractRuns = (
+    runN: number, a: number, b: number, coveredOut: Float64Array | null,
+  ): number => {
+    for (let r = 0; r < runN; r++) {
+      const x = runBuf[2 * r]!, y = runBuf[2 * r + 1]!;
+      const ov = Math.max(0, Math.min(y, b) - Math.max(x, a));
+      if (ov <= 0) continue;
+      if (coveredOut) coveredOut[0] += ov;
+      // Pieces: [x, a] when a > x, [b, y] when b < y.
+      const left = a > x, right = b < y;
+      const nextN = (left ? 1 : 0) + (right ? 1 : 0);
+      runBuf = growPairs(runBuf, runN + nextN - 1);
+      const delta = nextN - 1;
+      if (delta > 0) {
+        runBuf.copyWithin(2 * (r + nextN), 2 * (r + 1), 2 * runN);
+      } else if (delta < 0) {
+        runBuf.copyWithin(2 * r, 2 * (r + 1), 2 * runN);
+      }
+      let w = r;
+      if (left) { runBuf[2 * w] = x; runBuf[2 * w + 1] = a; w++; }
+      if (right) { runBuf[2 * w] = b; runBuf[2 * w + 1] = y; w++; }
+      runN += delta;
+      r += nextN - 1;
+    }
+    return runN;
+  };
+  const coveredScratch = new Float64Array(1);
   for (let cy = 0; cy < grid.chunksY; cy++) {
     for (let cx = 0; cx < grid.chunksX; cx++) {
       const iv = readChunkIntervals(grid, cx, cy);
@@ -5468,10 +5439,63 @@ export function validateStock(
         const j = cy * CHUNK_COLS + ((lc / CHUNK_COLS) | 0);
         if (i >= nx || j >= ny) continue;
         const col = j * nx + i;
-        const sim = simIntervalsAt(iv, topMm, lc);
-        if (!tier0Only) intervalCount[col] = sim.length;
+        // Sim intervals into simBuf (simIntervalsAt's rules:
+        // unallocated chunk is solid [0, topMm], tier 0 is
+        // [0, hi] when hi > 0, else the live slots in order).
+        let simN = 0;
+        if (!iv.allocated) {
+          simBuf[0] = 0; simBuf[1] = topMm; simN = 1;
+        } else if (iv.tier === 0) {
+          const hi = iv.planes[0]![lc]!;
+          if (hi > 0) { simBuf[0] = 0; simBuf[1] = hi; simN = 1; }
+        } else {
+          simBuf = growPairs(simBuf, iv.depth);
+          for (let s = 0; s < iv.depth; s++) {
+            const lo = iv.planes[2 * s]![lc]!;
+            const hi = iv.planes[2 * s + 1]![lc]!;
+            if (lo <= hi && hi > lo) {
+              simBuf[2 * simN] = lo; simBuf[2 * simN + 1] = hi; simN++;
+            }
+          }
+        }
+        if (!tier0Only) intervalCount[col] = simN;
         const part = overlay.partAt[col];
-        const solid = part ? solidIntervalsAt(overlay, voidsByPart, part - 1, col) : [];
+        // Solid intervals into solidBuf (solidIntervalsAt's
+        // rules: [0, H] minus each covering void in order).
+        let solidN = 0;
+        if (part) {
+          const H = Math.min(
+            overlay.parts[part - 1]!.heightMm,
+            overlay.topHeights.length ? overlay.topHeights[col]! : Infinity,
+          );
+          if (H > 0) { solidBuf[0] = 0; solidBuf[1] = H; solidN = 1; }
+          for (const v of voidsByPart[part - 1] ?? []) {
+            if (!solidN) break;
+            if (!voidMaskAt(v, col, overlay.nx, overlay.ny)) continue;
+            const vlo = voidLoAt(v, col, overlay.nx, overlay.ny);
+            const vhi = voidHiAt(v, col, overlay.nx, overlay.ny);
+            // subtractInterval over the solid list, in place:
+            // same pieces, same order.
+            for (let r = 0; r < solidN; r++) {
+              const x = solidBuf[2 * r]!, y = solidBuf[2 * r + 1]!;
+              if (vhi <= x || vlo >= y) continue;
+              const left = vlo > x, right = vhi < y;
+              const nextN = (left ? 1 : 0) + (right ? 1 : 0);
+              solidBuf = growPairs(solidBuf, solidN + nextN - 1);
+              const delta = nextN - 1;
+              if (delta > 0) {
+                solidBuf.copyWithin(2 * (r + nextN), 2 * (r + 1), 2 * solidN);
+              } else if (delta < 0) {
+                solidBuf.copyWithin(2 * r, 2 * (r + 1), 2 * solidN);
+              }
+              let w = r;
+              if (left) { solidBuf[2 * w] = x; solidBuf[2 * w + 1] = vlo; w++; }
+              if (right) { solidBuf[2 * w] = vhi; solidBuf[2 * w + 1] = y; w++; }
+              solidN += delta;
+              r += nextN - 1;
+            }
+          }
+        }
         // An empty sim covers nothing. A column with no solid
         // (sheet, or a hole) needs nothing — skip it. But a
         // footprint column whose solid is entirely gone is the
@@ -5483,36 +5507,34 @@ export function validateStock(
         // (fillLo topMm, fillHi 0) for an empty sim —
         // the flood fill reads them as an empty interval, and
         // the tab check reads a cut-through tab as destroyed.
-        if (sim.length) {
+        if (simN) {
           let lo = Infinity, hi = -Infinity;
-          for (const [a, b] of sim) { lo = Math.min(lo, a); hi = Math.max(hi, b); }
+          for (let s = 0; s < simN; s++) {
+            lo = Math.min(lo, simBuf[2 * s]!);
+            hi = Math.max(hi, simBuf[2 * s + 1]!);
+          }
           if (!tier0Only) fillLo[col] = lo;
           fillHi[col] = hi;
-        } else if (!solid.length) {
+        } else if (!solidN) {
           continue;
         }
         // Oopsie: solid length no sim interval covers, in runs
         // ≥ tol (sub-tol slivers are dexel quantization).
         let uncovered = 0;
         let maxRun = 0;
-        for (const s of solid) {
-          let covered = 0;
-          const runs: [number, number][] = [[s[0], s[1]]];
-          for (const m of sim) {
-            for (let r = 0; r < runs.length; r++) {
-              const [a, b] = runs[r]!;
-              const ov = overlapLen([a, b], m);
-              if (ov <= 0) continue;
-              covered += ov;
-              const next: [number, number][] = [];
-              if (m[0] > a) next.push([a, m[0]]);
-              if (m[1] < b) next.push([m[1], b]);
-              runs.splice(r, 1, ...next);
-              r += next.length - 1;
-            }
+        for (let si = 0; si < solidN; si++) {
+          const s0 = solidBuf[2 * si]!, s1 = solidBuf[2 * si + 1]!;
+          runBuf[0] = s0; runBuf[1] = s1;
+          let runN = 1;
+          coveredScratch[0] = 0;
+          for (let mi = 0; mi < simN; mi++) {
+            runN = subtractRuns(runN, simBuf[2 * mi]!, simBuf[2 * mi + 1]!, coveredScratch);
           }
-          uncovered += (s[1] - s[0]) - covered;
-          for (const [a, b] of runs) if (b - a >= tol) maxRun = Math.max(maxRun, b - a);
+          uncovered += (s1 - s0) - coveredScratch[0]!;
+          for (let r = 0; r < runN; r++) {
+            const len = runBuf[2 * r + 1]! - runBuf[2 * r]!;
+            if (len >= tol) maxRun = Math.max(maxRun, len);
+          }
         }
         // Extra: sim length outside the solid, in portions ≥ tol.
         // In a tab column only the tab band [tabLoAt, tabHiAt]
@@ -5539,30 +5561,28 @@ export function validateStock(
         const kerfTopLo = kerfPart && kerfPart.heightMm < topMm - tol
           ? kerfPart.heightMm
           : null;
-        for (const m of sim) {
+        for (let mi = 0; mi < simN; mi++) {
+          const m0 = simBuf[2 * mi]!, m1 = simBuf[2 * mi + 1]!;
           if (!hasBand && kerfTopLo === null) {
-            let outside = m[1] - m[0];
-            for (const s of solid) outside -= overlapLen(m, s);
+            let outside = m1 - m0;
+            for (let si = 0; si < solidN; si++) {
+              outside -= Math.max(
+                0,
+                Math.min(m1, solidBuf[2 * si + 1]!) - Math.max(m0, solidBuf[2 * si]!),
+              );
+            }
             if (outside >= tol) extra += outside;
             continue;
           }
-          const runs: [number, number][] = [[m[0], m[1]]];
-          const subtract = (a: number, b: number): void => {
-            for (let r = 0; r < runs.length; r++) {
-              const [x, y] = runs[r]!;
-              if (overlapLen([x, y], [a, b]) <= 0) continue;
-              const next: [number, number][] = [];
-              if (a > x) next.push([x, a]);
-              if (b < y) next.push([b, y]);
-              runs.splice(r, 1, ...next);
-              r += next.length - 1;
-            }
-          };
-          for (const s of solid) subtract(s[0], s[1]);
-          if (hasBand) subtract(tabLo, tabHi);
-          if (kerfTopLo !== null) subtract(kerfTopLo, topMm);
+          runBuf[0] = m0; runBuf[1] = m1;
+          let runN = 1;
+          for (let si = 0; si < solidN; si++) {
+            runN = subtractRuns(runN, solidBuf[2 * si]!, solidBuf[2 * si + 1]!, null);
+          }
+          if (hasBand) runN = subtractRuns(runN, tabLo, tabHi, null);
+          if (kerfTopLo !== null) runN = subtractRuns(runN, kerfTopLo, topMm, null);
           let outside = 0;
-          for (const [a, b] of runs) outside += b - a;
+          for (let r = 0; r < runN; r++) outside += runBuf[2 * r + 1]! - runBuf[2 * r]!;
           if (outside >= tol) extra += outside;
         }
         oopsieLen[col] = uncovered >= tol ? uncovered : 0;
@@ -5611,6 +5631,11 @@ export function validateStock(
     stack[sp] = col;
     return sp + 1;
   };
+  // Reused neighbour scratch for the BFS/fill loops below
+  // (v428heavysuitemem): a fresh 4-array per visited column
+  // churned the heap over millions of columns. Order is the
+  // old array's: left, right, up, down (-1 off-grid).
+  const nbScratch = new Int32Array(4);
   const isBoundary = (col: number, p: number): boolean => {
     const i = col % nx, j = (col / nx) | 0;
     if (i > 0 && overlay.partAt[col - 1] !== p + 1) return true;
@@ -5619,13 +5644,19 @@ export function validateStock(
     if (j + 1 < ny && overlay.partAt[col + nx] !== p + 1) return true;
     return false;
   };
-  const columnSim = (col: number): [number, number][] => {
-    const out: [number, number][] = [];
+  // Scratch pair buffers for the multi-interval connectivity
+  // path (v428heavysuitemem allocation-lean classification):
+  // same intervals columnSim collected, same columnsConnected
+  // decision, no per-call arrays.
+  const colBufA = new Float64Array(MAX_INTERVALS * 2);
+  const colBufB = new Float64Array(MAX_INTERVALS * 2);
+  const collectColumn = (col: number, buf: Float64Array): number => {
+    let n = 0;
     for (let s = 0; s < MAX_INTERVALS; s++) {
       const [lo, hi] = gridColumnInterval(grid, col, s);
-      if (lo <= hi && hi > lo) out.push([lo, hi]);
+      if (lo <= hi && hi > lo) { buf[2 * n] = lo; buf[2 * n + 1] = hi; n++; }
     }
-    return out;
+    return n;
   };
   /** Z-overlap connectivity between two columns: the union
    * spans decide it exactly when both hold at most one
@@ -5635,7 +5666,28 @@ export function validateStock(
     if (countAt(c) <= 1 && countAt(d) <= 1) {
       return overlapLen([loAt(c), fillHi[c]!], [loAt(d), fillHi[d]!]) > 0;
     }
-    return columnsConnected(columnSim(c), columnSim(d));
+    const na = collectColumn(c, colBufA);
+    const nb = collectColumn(d, colBufB);
+    if (!na || !nb) return false;
+    let aLo = Infinity, aHi = -Infinity, bLo = Infinity, bHi = -Infinity;
+    for (let k = 0; k < na; k++) {
+      aLo = Math.min(aLo, colBufA[2 * k]!);
+      aHi = Math.max(aHi, colBufA[2 * k + 1]!);
+    }
+    for (let k = 0; k < nb; k++) {
+      bLo = Math.min(bLo, colBufB[2 * k]!);
+      bHi = Math.max(bHi, colBufB[2 * k + 1]!);
+    }
+    if (Math.max(aLo, bLo) >= Math.min(aHi, bHi)) return false;
+    if (na === 1 && nb === 1) return true;
+    for (let a = 0; a < na; a++) {
+      for (let b = 0; b < nb; b++) {
+        const ov = Math.min(colBufA[2 * a + 1]!, colBufB[2 * b + 1]!) -
+          Math.max(colBufA[2 * a]!, colBufB[2 * b]!);
+        if (ov > 0) return true;
+      }
+    }
+    return false;
   };
 
   const partResults: ValidationPartResult[] = [];
@@ -5676,8 +5728,12 @@ export function validateStock(
           sx += (c % nx) + 0.5;
           sy += ((c / nx) | 0) + 0.5;
           const i = c % nx, j = (c / nx) | 0;
-          const nb = [i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1, j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1];
-          for (const d of nb) {
+          nbScratch[0] = i > 0 ? c - 1 : -1;
+          nbScratch[1] = i + 1 < nx ? c + 1 : -1;
+          nbScratch[2] = j > 0 ? c - nx : -1;
+          nbScratch[3] = j + 1 < ny ? c + nx : -1;
+          for (let nbi = 0; nbi < 4; nbi++) {
+            const d = nbScratch[nbi]!;
             if (d < 0 || seen[d] || overlay.partAt[d] !== p + 1 || !oopsieLen[d]) continue;
             seen[d] = 1;
             sp = stackPush(sp, d);
@@ -5716,8 +5772,12 @@ export function validateStock(
     while (sp > 0) {
       const c = stack[--sp]!;
       const ci = c % nx, cj = (c / nx) | 0;
-      const nb = [ci > 0 ? c - 1 : -1, ci + 1 < nx ? c + 1 : -1, cj > 0 ? c - nx : -1, cj + 1 < ny ? c + nx : -1];
-      for (const d of nb) {
+      nbScratch[0] = ci > 0 ? c - 1 : -1;
+      nbScratch[1] = ci + 1 < nx ? c + 1 : -1;
+      nbScratch[2] = cj > 0 ? c - nx : -1;
+      nbScratch[3] = cj + 1 < ny ? c + nx : -1;
+      for (let nbi = 0; nbi < 4; nbi++) {
+        const d = nbScratch[nbi]!;
         if (d < 0 || visited[d] || overlay.tabAt[d]) continue;
         const dp = overlay.partAt[d];
         if (dp !== 0 && dp !== p + 1) continue;
@@ -5786,8 +5846,12 @@ export function validateStock(
         while (csp > 0) {
           const c = stack[--csp]!;
           const ci = c % nx, cj = (c / nx) | 0;
-          const nb = [ci > 0 ? c - 1 : -1, ci + 1 < nx ? c + 1 : -1, cj > 0 ? c - nx : -1, cj + 1 < ny ? c + nx : -1];
-          for (const d of nb) {
+          nbScratch[0] = ci > 0 ? c - 1 : -1;
+          nbScratch[1] = ci + 1 < nx ? c + 1 : -1;
+          nbScratch[2] = cj > 0 ? c - nx : -1;
+          nbScratch[3] = cj + 1 < ny ? c + nx : -1;
+          for (let nbi = 0; nbi < 4; nbi++) {
+            const d = nbScratch[nbi]!;
             if (d < 0 || comp[d] !== 1 || overlay.partAt[d] !== 0) continue;
             comp[d] = 2;
             csp = stackPush(csp, d);
@@ -5797,8 +5861,12 @@ export function validateStock(
       for (let col = 0; col < n; col++) {
         if (comp[col] !== 2 || overlay.partAt[col] !== 0) continue;
         const ci = col % nx, cj = (col / nx) | 0;
-        const nb = [ci > 0 ? col - 1 : -1, ci + 1 < nx ? col + 1 : -1, cj > 0 ? col - nx : -1, cj + 1 < ny ? col + nx : -1];
-        for (const d of nb) {
+        nbScratch[0] = ci > 0 ? col - 1 : -1;
+        nbScratch[1] = ci + 1 < nx ? col + 1 : -1;
+        nbScratch[2] = cj > 0 ? col - nx : -1;
+        nbScratch[3] = cj + 1 < ny ? col + nx : -1;
+        for (let nbi = 0; nbi < 4; nbi++) {
+          const d = nbScratch[nbi]!;
           if (overlay.partAt[d] !== p + 1 || !countAt(d)) continue;
           attachment += pitchMm * overlapLen([loAt(col), fillHi[col]!], [loAt(d), fillHi[d]!]);
         }
@@ -6067,8 +6135,12 @@ export function validateStock(
           sx += (c % nx) + 0.5;
           sy += ((c / nx) | 0) + 0.5;
           const i = c % nx, j = (c / nx) | 0;
-          const nb = [i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1, j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1];
-          for (const d of nb) {
+          nbScratch[0] = i > 0 ? c - 1 : -1;
+          nbScratch[1] = i + 1 < nx ? c + 1 : -1;
+          nbScratch[2] = j > 0 ? c - nx : -1;
+          nbScratch[3] = j + 1 < ny ? c + nx : -1;
+          for (let nbi = 0; nbi < 4; nbi++) {
+            const d = nbScratch[nbi]!;
             if (d < 0 || extraCols[d] !== 1) continue;
             extraCols[d] = 2;
             sp = stackPush(sp, d);

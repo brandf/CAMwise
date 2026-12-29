@@ -321,10 +321,21 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
   if (!existsSync(args.step)) {
     throw new CamwiseError("step_file_not_found", `STEP file not found: ${args.step}`, 1);
   }
+  // The kernel is caller-owned (kernel.ts): dispose it on
+  // every path. Undisposed kernels leaked their WASM heap
+  // per plan/check leg until a finalizer ran — leg-over-leg
+  // RSS growth in long-lived processes (v428heavysuitemem:
+  // heavy suites OOM-killed solo in later e2e legs).
   const kernel = await createKernel();
-  const nSolids = countSolids(kernel, args.step);
-  if (nSolids === 0) {
-    throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
+  let nSolids: number;
+  try {
+    nSolids = countSolids(kernel, args.step);
+    if (nSolids === 0) {
+      throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
+    }
+  } catch (e) {
+    kernel[Symbol.dispose]();
+    throw e;
   }
   const pathKind = nSolids === 1 ? "single" : "multi";
   const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
@@ -651,6 +662,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     // is untouched.
     rmSync(tmp, { recursive: true, force: true });
     if (plugSplitRef.current) rmSync(plugSplitRef.current.plugTmpDir, { recursive: true, force: true });
+    kernel[Symbol.dispose]();
   }
 }
 
@@ -661,10 +673,21 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
   if (!existsSync(args.step)) {
     throw new CamwiseError("step_file_not_found", `STEP file not found: ${args.step}`, 1);
   }
+  // The kernel is caller-owned (kernel.ts): dispose it on
+  // every path. Undisposed kernels leaked their WASM heap
+  // per plan/check leg until a finalizer ran — leg-over-leg
+  // RSS growth in long-lived processes (v428heavysuitemem:
+  // heavy suites OOM-killed solo in later e2e legs).
   const kernel = await createKernel();
-  const nSolids = countSolids(kernel, args.step);
-  if (nSolids === 0) {
-    throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
+  let nSolids: number;
+  try {
+    nSolids = countSolids(kernel, args.step);
+    if (nSolids === 0) {
+      throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
+    }
+  } catch (e) {
+    kernel[Symbol.dispose]();
+    throw e;
   }
   const pathKind = nSolids === 1 ? "single" : "multi";
   const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
@@ -733,5 +756,6 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
     return check;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+    kernel[Symbol.dispose]();
   }
 }

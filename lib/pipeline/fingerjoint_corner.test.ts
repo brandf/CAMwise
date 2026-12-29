@@ -77,7 +77,16 @@
 // overcut gouge/oopsie.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/fingerjoint_corner.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v428heavysuitemem): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg (fingerjoint/tonguegroove OOM-killed solo at
+// 5395/5198 MB in their bottom-sheet e2e, Dec 28 I2
+// census); force a full GC between tests so each leg
+// starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync,
