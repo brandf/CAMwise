@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateRampEntryRecord, validateCommonLineRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, PencilTraceRecord, WaterlineRecord, FlowlineRecord, PeckDrillRecord, TrochoidalSlotRecord, RampEntryRecord, CommonLineRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, validateRampEntryRecord, validateCommonLineRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, PencilTraceRecord, WaterlineRecord, FlowlineRecord, PeckDrillRecord, TrochoidalSlotRecord, LeadInOutRecord, RampEntryRecord, CommonLineRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -448,6 +448,13 @@ export type JobLayerGeometry = {
    * void as before and checks entry angle/tool. */
   rampentry?: RampEntryRecord;
   rampentry_hostile?: string;
+  /** Profile lead-in/out (v428leadinout): validated
+   * record on a profile layer, start/bbox/directions
+   * mirrored for a side-B deferred profile. Sim
+   * declares the profile kerf as before and checks
+   * the tangent arcs/tool/overlap. */
+  leadinout?: LeadInOutRecord;
+  leadinout_hostile?: string;
   /** Present-but-hostile fluting record: the sim
    * fails the layer by this name, never guesses. */
   fluting_hostile?: string;
@@ -978,6 +985,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       peckdrill?: unknown;
       trochoidalslot?: unknown;
       rampentry?: unknown;
+      leadinout?: unknown;
       ogee?: unknown;
       cove?: unknown;
       bead?: unknown;
@@ -2690,6 +2698,65 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         rampentryRec = checked.record;
       }
     }
+    // Profile lead-in/out validation (v428leadinout):
+    // shared record validation plus layer depths;
+    // side-B deferred profile record mirrored through
+    // the flip datum; hostile stands as
+    // leadinout_hostile so sim fails by name.
+    let leadinoutRec: LeadInOutRecord | undefined;
+    let leadinoutHostile: string | undefined;
+    if (jl.operation === "profile" && est?.leadinout !== undefined) {
+      const checked = validateLeadInOutRecord(est.leadinout);
+      if ("error" in checked) {
+        leadinoutHostile =
+          `leadinout_record_missing: ${checked.error}`;
+      } else if (typeof (est as { perimeter_mm?: unknown })
+            ?.perimeter_mm === "number" &&
+          Math.abs((est as { perimeter_mm: number }).perimeter_mm -
+            checked.record.perimeter_mm) > 0.05) {
+        leadinoutHostile =
+          `leadinout_record_missing: leadinout record perimeter ` +
+          `${checked.record.perimeter_mm} mm does not match the ` +
+          `layer perimeter ${(est as { perimeter_mm: number }).perimeter_mm} mm — ` +
+          "refusing to declare guessed lead arcs";
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
+        leadinoutHostile =
+          `leadinout_record_missing: leadinout layer ` +
+          `start/cut ${startDepth}/${cutDepth} mm do not match ` +
+          `the record depth ${checked.record.depth_mm} mm — ` +
+          "refusing to declare guessed lead arcs";
+      } else if (side === "B" && sheetPlan) {
+        const rec = checked.record;
+        const start = mirrorPoint(
+          sheetPlan, rec.start_mm[0], rec.start_mm[1]);
+        const dir = (v: [number, number]): [number, number] => {
+          const q = mirrorPoint(
+            sheetPlan, rec.start_mm[0] + v[0], rec.start_mm[1] + v[1]);
+          const dx = q[0] - start[0];
+          const dy = q[1] - start[1];
+          const L = Math.hypot(dx, dy) || 1;
+          return [dx / L, dy / L];
+        };
+        const [ax, ay] = mirrorPoint(
+          sheetPlan, rec.bbox_mm[0], rec.bbox_mm[1]);
+        const [bx, by] = mirrorPoint(
+          sheetPlan, rec.bbox_mm[2], rec.bbox_mm[3]);
+        leadinoutRec = {
+          ...rec,
+          start_mm: start,
+          tangent_mm: dir(rec.tangent_mm),
+          outward_mm: dir(rec.outward_mm),
+          generic_outward_mm: dir(rec.generic_outward_mm),
+          bbox_mm: [
+            Math.min(ax, bx), Math.min(ay, by),
+            Math.max(ax, bx), Math.max(ay, by),
+          ],
+        };
+      } else {
+        leadinoutRec = checked.record;
+      }
+    }
     // Ogee validation (v428ogeeedge): same form as
     // fluting above — shared record validation plus
     // layer depths, edge/setup pairing, bottom record
@@ -3763,6 +3830,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(trochoidalslotHostile ? { trochoidalslot_hostile: trochoidalslotHostile } : {}),
       ...(rampentryRec ? { rampentry: rampentryRec } : {}),
       ...(rampentryHostile ? { rampentry_hostile: rampentryHostile } : {}),
+      ...(leadinoutRec ? { leadinout: leadinoutRec } : {}),
+      ...(leadinoutHostile ? { leadinout_hostile: leadinoutHostile } : {}),
       ...(ogeeRec ? { ogee: ogeeRec } : {}),
       ...(ogeeHostile ? { ogee_hostile: ogeeHostile } : {}),
       ...(coveRec ? { cove: coveRec } : {}),

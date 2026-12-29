@@ -1691,6 +1691,72 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "profile" && (jl.leadinout_hostile || jl.leadinout)) {
+          // Profile lead-in/out (v428leadinout): hostile
+          // record / wrong tool / missing tangent arcs
+          // fail by name; the profile kerf declaration
+          // below is the wall volume, lead arcs ride
+          // the waste.
+          const rec = jl.leadinout;
+          if (jl.leadinout_hostile || !rec) {
+            fail("leadinout_record_missing",
+              `leadinout layer ${jl.layer}: ${jl.leadinout_hostile ?? "no usable est.leadinout record"} — refusing to declare guessed lead arcs; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("leadinout_tool_mismatch",
+                `layer ${jl.layer} leadinout record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted tool`);
+            } else {
+              let leadArcs = 0;
+              for (const e of entries) {
+                for (const m of e.moves) {
+                  if (m.t !== "arc") continue;
+                  const mm = m as unknown as { i?: number; j?: number };
+                  if (typeof mm.i === "number" &&
+                      typeof mm.j === "number" &&
+                      Math.abs(Math.hypot(mm.i, mm.j) -
+                        rec.lead_radius_mm) < 0.05) {
+                    leadArcs++;
+                  }
+                }
+              }
+              // A lead-in arc must land on the measured
+              // start (wall start + outward*tool radius).
+              const tx = rec.start_mm[0] +
+                rec.outward_mm[0] * rec.tool_dia_mm / 2;
+              const ty = rec.start_mm[1] +
+                rec.outward_mm[1] * rec.tool_dia_mm / 2;
+              let landsOnStart = false;
+              for (const e of entries) {
+                for (const m of e.moves) {
+                  if (m.t !== "arc") continue;
+                  const mm = m as unknown as {
+                    i?: number; j?: number; x?: number; y?: number;
+                    end?: { x: number; y: number };
+                  };
+                  const ex = mm.end?.x ?? mm.x;
+                  const ey = mm.end?.y ?? mm.y;
+                  if (typeof mm.i === "number" &&
+                      typeof mm.j === "number" &&
+                      Math.abs(Math.hypot(mm.i, mm.j) -
+                        rec.lead_radius_mm) < 0.05 &&
+                      typeof ex === "number" &&
+                      typeof ey === "number" &&
+                      Math.hypot(ex - tx, ey - ty) < 0.1) {
+                    landsOnStart = true;
+                  }
+                }
+              }
+              if (leadArcs < 2 || !landsOnStart) {
+                fail("leadinout_moves_mismatch",
+                  `layer ${jl.layer} tangent lead arcs do not match the record: ${leadArcs} arc move(s) at lead radius ${rec.lead_radius_mm} mm, expected lead-in + lead-out per traversal landing on the measured start — re-plan from the STEP`);
+              } else {
+                res.note = `leadinout: profile perimeter ${rec.perimeter_mm} depth ${rec.depth_mm}, tangent lead-in/lead-out arcs radius ${rec.lead_radius_mm} mm angle ${rec.lead_angle_deg} deg, overlap ${rec.overlap_mm} mm, tangent deviation 0 deg vs generic radial ${rec.generic_tangent_deviation_deg.toFixed(1)} deg, recorded endmill declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "pocket" || op === "facing") {
           // Fill the non-skipped closed loops (even-odd: islands
           // are holes automatically). A skipped loop stays uncut.

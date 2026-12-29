@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, RampentryFlyConfig, RampEntryRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -410,6 +410,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config rampentry in classifySolids. */
   rampentryFly?: RampentryFlyConfig | null;
+  /** Profile lead-in/out fly (v428leadinout): the
+   * opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved
+   * from config leadinout in classifySolids. */
+  leadinoutFly?: LeadinoutFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -3169,6 +3174,18 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         };
       } else {
         delete e0.rampentry;
+      }
+    } else if (k === "leadinout") {
+      // Profile lead-in/out (v428leadinout): a merged
+      // profile keeps the record only when both sides
+      // carry the identical measured record — a side
+      // without one (or a different start) drops it,
+      // never subset-flown on one contour.
+      const cur = e0.leadinout;
+      const inc = v as LeadInOutRecord | undefined;
+      if (!(cur && inc &&
+          JSON.stringify(cur) === JSON.stringify(inc))) {
+        delete e0.leadinout;
       }
     } else if (k === "loop_rings") {
       // V4.24 ringfit: per-loop records concatenate in
@@ -47422,6 +47439,213 @@ async function classifySolid(
       if (Math.abs(dx - dy) >= 0.05) profEst.loop_long_axis = dx >= dy ? "x" : "y";
     }
   }
+  // Profile lead-in/out (v428leadinout): opt-in only
+  // (config leadinout.fly=true; default off byte-
+  // identical generic profile). The generic profile
+  // ramps in radially to a corner start on-wall, later
+  // levels plunge at the start, no lead-out/overlap.
+  // Measured here: perimeter + longest straight start
+  // edge (midpoint start, waste-side outward proven
+  // against the outline polygon), tangent lead radius/
+  // angle + overlap from the recorded config/crib
+  // endmill only. Ambiguous (spline outline / no
+  // straight start edge) / no waste side / tool too
+  // large for the corner land / radius, angle or
+  // overlap out of territory refuse by name binding +
+  // remedy and the generic profile stands. The record
+  // rides PROFILE_THRU; in a ready flip the profile
+  // defers to side B last and the arcs mirror with
+  // it, else it flies side A.
+  if (opts.leadinoutFly?.fly && profileSegs.length) {
+    const cfg = opts.leadinoutFly;
+    const remedy =
+      "remedy: record a profile endmill fitting the start-edge " +
+      "land (config leadinout.dia_mm, or an endmill in the tool " +
+      "crib — tool data never invented, no silent substitution), " +
+      "record radius_mm in dia/2..2*dia, angle_deg in 45..120 " +
+      "and overlap_mm in dia/4..dia, remodel with a straight " +
+      "profile edge and waste outside it, or hand-cut / " +
+      "generic-profile the part";
+    const refuse = (why: string) => {
+      flags.push(
+        `leadinout_not_flown: profile perimeter ` +
+        `${fmt(profEst.perimeter_mm ?? 0)} depth ${fmt(thickness)} ` +
+        `not flown — ${why}; generic profile stands; ${remedy}`);
+    };
+    const polyPairs = profilePoly.map(
+      (q) => [q.x, q.y] as [number, number]);
+    type EdgeCand = {
+      len: number; mid: [number, number];
+      tangent: [number, number]; outward: [number, number];
+    };
+    const cands: EdgeCand[] = [];
+    let spline = false;
+    for (const s of profileSegs) {
+      if (s.kind === "poly") spline = true;
+      if (s.kind !== "line") continue;
+      const dx = s.p2.x - s.p1.x;
+      const dy = s.p2.y - s.p1.y;
+      const len = Math.hypot(dx, dy);
+      if (len < LEADINOUT_MIN_EDGE_MM) continue;
+      const tangent: [number, number] = [dx / len, dy / len];
+      const mid: [number, number] = [
+        (s.p1.x + s.p2.x) / 2, (s.p1.y + s.p2.y) / 2];
+      for (const sgn of [1, -1]) {
+        const outward: [number, number] = [
+          -tangent[1] * sgn, tangent[0] * sgn];
+        const outPt: [number, number] = [
+          mid[0] + outward[0] * 2, mid[1] + outward[1] * 2];
+        const inPt: [number, number] = [
+          mid[0] - outward[0] * 2, mid[1] - outward[1] * 2];
+        if (polyPairs.length >= 3 &&
+            !pointInOutlinePolygon(outPt[0], outPt[1], polyPairs) &&
+            pointInOutlinePolygon(inPt[0], inPt[1], polyPairs)) {
+          cands.push({ len, mid, tangent, outward });
+          break;
+        }
+      }
+    }
+    cands.sort((a, b) =>
+      b.len - a.len || a.mid[1] - b.mid[1] || a.mid[0] - b.mid[0]);
+    if (spline) {
+      refuse(
+        "ambiguous spline profile outline — tangent lead arcs " +
+        "are measured on a straight start edge only");
+    } else if (!cands.length) {
+      refuse(
+        `no straight start edge >= ${LEADINOUT_MIN_EDGE_MM} mm ` +
+        `with a waste side (ambiguous/rounded profile) — ` +
+        `tangent lead-in/out has no measured start`);
+    } else if (!(thickness >= 1 && thickness <= 60)) {
+      refuse(`profile depth ${fmt(thickness)} mm outside territory 1..60`);
+    } else {
+      const edge = cands[0]!;
+      const angle = cfg.angle_deg ?? 90;
+      let dia: number | undefined;
+      let source = "";
+      const fits = (d: number): boolean => {
+        const radius = cfg.radius_mm ?? d;
+        const overlap = cfg.overlap_mm ?? d / 2;
+        return d >= 2 && d <= 25 &&
+          radius >= d / 2 - 0.01 && radius <= 2 * d + 0.01 &&
+          angle >= 45 && angle <= 120 &&
+          overlap >= d / 4 - 0.01 && overlap <= d + 0.01 &&
+          edge.len / 2 - leadinoutProjectionMm(
+            radius, angle, overlap, d) >= LEADINOUT_MIN_LAND_MM;
+      };
+      if (cfg.dia_mm !== undefined) {
+        dia = cfg.dia_mm;
+        source = "config leadinout.dia_mm";
+      } else {
+        const crib = (opts.toolCrib?.tools ?? [])
+          .filter((tool) => tool.kind === "endmill" && fits(tool.dia_mm))
+          .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+        if (crib) {
+          dia = crib.dia_mm;
+          source = `tool crib ${crib.id}`;
+        }
+      }
+      if (dia === undefined) {
+        refuse(
+          `no recorded endmill fitting the ${fmt(edge.len)} mm ` +
+          `start edge land in config or tool crib (tool data ` +
+          `never invented)`);
+      } else {
+        const radius = cfg.radius_mm ?? dia;
+        const overlap = cfg.overlap_mm ?? dia / 2;
+        if (!(dia >= 2 && dia <= 25)) {
+          refuse(
+            `recorded tool dia ${dia} mm outside territory 2..25`);
+        } else if (!(radius >= dia / 2 - 0.01 &&
+                     radius <= 2 * dia + 0.01)) {
+          refuse(
+            `recorded lead radius ${radius} mm outside ` +
+            `dia/2..2*dia (${fmt(dia / 2)}..${fmt(2 * dia)})`);
+        } else if (!(angle >= 45 && angle <= 120)) {
+          refuse(
+            `recorded lead angle ${angle} deg outside ` +
+            `territory 45..120`);
+        } else if (!(overlap >= dia / 4 - 0.01 &&
+                     overlap <= dia + 0.01)) {
+          refuse(
+            `recorded overlap ${overlap} mm outside dia/4..dia ` +
+            `(${fmt(dia / 4)}..${fmt(dia)})`);
+        } else {
+          const land = edge.len / 2 - leadinoutProjectionMm(
+            radius, angle, overlap, dia);
+          if (land < LEADINOUT_MIN_LAND_MM) {
+            refuse(
+              `tool too large / no waste side: corner land ` +
+              `${land.toFixed(2)} mm below ${LEADINOUT_MIN_LAND_MM} ` +
+              `mm on the ${fmt(edge.len)} mm start edge (lead arc ` +
+              `projection reaches the corner)`);
+          } else {
+            const genericOutward: [number, number] =
+              profAnchor?.outward_mm ?? edge.outward;
+            const dotGT = Math.abs(
+              genericOutward[0] * edge.tangent[0] +
+              genericOutward[1] * edge.tangent[1]);
+            const genericDev = Math.acos(Math.min(1, dotGT)) *
+              180 / Math.PI;
+            const arcLen = radius * angle * Math.PI / 180;
+            const record: LeadInOutRecord = {
+              start_mm: [pyRound(edge.mid[0], 3), pyRound(edge.mid[1], 3)],
+              tangent_mm: [
+                pyRound(edge.tangent[0], 6), pyRound(edge.tangent[1], 6)],
+              outward_mm: [
+                pyRound(edge.outward[0], 6), pyRound(edge.outward[1], 6)],
+              generic_outward_mm: [
+                pyRound(genericOutward[0], 6),
+                pyRound(genericOutward[1], 6)],
+              bbox_mm: (profEst.bbox_mm ?? [
+                edge.mid[0], edge.mid[1], edge.mid[0], edge.mid[1],
+              ]).map((v) => pyRound(v, 3)) as
+                [number, number, number, number],
+              perimeter_mm: pyRound(profEst.perimeter_mm ?? 0, 3),
+              edge_length_mm: pyRound(edge.len, 3),
+              depth_mm: pyRound(thickness, 3),
+              tool_dia_mm: pyRound(dia, 3),
+              lead_radius_mm: pyRound(radius, 3),
+              lead_angle_deg: pyRound(angle, 3),
+              overlap_mm: pyRound(overlap, 3),
+              arc_length_mm: pyRound(arcLen, 3),
+              waste_reach_mm: pyRound(
+                dia + radius * (1 - Math.cos(angle * Math.PI / 180)), 3),
+              full_depth_before_wall_mm: pyRound(arcLen, 3),
+              tangent_deviation_deg: 0,
+              generic_tangent_deviation_deg: pyRound(genericDev, 3),
+              corner_land_mm: pyRound(land, 3),
+            };
+            const checked = validateLeadInOutRecord(record);
+            if ("error" in checked) {
+              refuse(checked.error);
+            } else {
+              profEst.leadinout = checked.record;
+              flags.push(
+                `leadinout_detected: PROFILE_THRU perimeter ` +
+                `${fmt(record.perimeter_mm)} depth ` +
+                `${fmt(record.depth_mm)} measured — tangent lead-in/` +
+                `lead-out arcs radius ${fmt(record.lead_radius_mm)} ` +
+                `mm angle ${fmt(record.lead_angle_deg)} deg from ` +
+                `start (${fmt(record.start_mm[0])},` +
+                `${fmt(record.start_mm[1])}) on the ` +
+                `${fmt(record.edge_length_mm)} mm straight edge, ` +
+                `overlap ${fmt(record.overlap_mm)} mm, arc ` +
+                `${fmt(record.arc_length_mm)} mm at level depth in ` +
+                `the waste before wall contact (generic radial ` +
+                `ramp 0), tangent deviation 0 deg vs generic ` +
+                `${record.generic_tangent_deviation_deg.toFixed(1)} ` +
+                `deg, waste reach ${fmt(record.waste_reach_mm)} mm, ` +
+                `recorded endmill dia ${fmt(record.tool_dia_mm)} mm ` +
+                `(${source}); profile flies side A, or defers to ` +
+                `side B last in a ready flip (lead arcs mirror ` +
+                `with it)`);
+            }
+          }
+        }
+      }
+    }
+  }
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -48125,6 +48349,7 @@ export async function classifySolids(
     peckdrillFly: opts.peckdrillFly ?? config.peckdrill_fly ?? null,
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
     rampentryFly: opts.rampentryFly ?? config.rampentry_fly ?? null,
+    leadinoutFly: opts.leadinoutFly ?? config.leadinout_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

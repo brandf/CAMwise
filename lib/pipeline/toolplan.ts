@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -29394,6 +29394,24 @@ export function planTools(
     }
   }
 
+  // Profile lead-in/out layers (v428leadinout): the
+  // measured profile + recorded endmill are part of
+  // the design — a profile layer naming a hostile
+  // record is unplannable, refused by name, never
+  // generic-profiled with another tool instead
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "profile" || L.est.leadinout === undefined) continue;
+    const checked = validateLeadInOutRecord(L.est.leadinout);
+    if ("error" in checked) {
+      return { plans: [], error: `leadinout layer ${L.layer} names no usable leadinout record (${checked.error}) — the measured profile and recorded endmill are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `leadinout layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Ogee layers (v428ogeeedge): the measured S-curve
   // + recorded ogee bit are part of the design — a
   // layer naming no usable record is unplannable,
@@ -29841,6 +29859,17 @@ export function planTools(
   // the pocket branch below forces it in every plan.
   for (const L of layers) {
     const rec = L.operation === "pocket" ? L.est.trochoidalslot : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
+  // Profile lead-in/out (v428leadinout): the recorded
+  // profile endmill dia joins the candidate sizes
+  // (only when a leadinout layer exists — default
+  // plans unchanged); the profile branch below forces
+  // it in every plan.
+  for (const L of layers) {
+    const rec = L.operation === "profile" ? L.est.leadinout : undefined;
     if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
       emSizes.push(rec.tool_dia_mm);
     }
@@ -30756,18 +30785,51 @@ export function planTools(
               ok = false;
               break;
             }
+            // Profile lead-in/out (v428leadinout): the
+            // recorded endmill flies the tangent arcs in
+            // every plan — a candidate set without the
+            // recorded dia (or capped below it) dies,
+            // never another tool substituted.
+            const leadRec = L.est.leadinout;
+            if (leadRec &&
+                !fitting.some((d) => Math.abs(d - leadRec.tool_dia_mm) < 1e-9)) {
+              ok = false;
+              break;
+            }
             // V4.21d: an outer profile IS a through-cut — it takes
             // the fluted variant of the chosen diameter when the
             // config names a through-cut flute.
-            const tool = fluteTool(emTools.get(fitting[0]!)!);
+            const tool = fluteTool(emTools.get(
+              leadRec ? leadRec.tool_dia_mm : fitting[0]!)!);
             // Thread the capped lead-in lengths to
             // estProfile (per-contour cap sum) here and
             // entryExit via lead_in_mm (first contour's cap)
             // (v426outlinethread + v426outlinemultiloopcap);
             // undefined = full ramp.
-            const leadIn = leadInFor(L, tool.dia_mm);
+            const leadIn = leadRec ? undefined : leadInFor(L, tool.dia_mm);
+            // Lead arcs + overlap priced per traversal
+            // (levels + bottom traversal) at feed, on
+            // top of the generic profile estimate.
+            const leadSeconds = leadRec
+              ? ((Math.ceil(leadRec.depth_mm /
+                    Math.max(tool.stepdown_mm, 0.1)) + 1) *
+                  (2 * leadRec.arc_length_mm + leadRec.overlap_mm)) /
+                Math.max(tool.feed_mm_s, 0.1)
+              : 0;
             assigned.push({
-              ...entry(tool, "endmill", "largest endmill that fits", estMemo(`profile|${li}|${tool.id}|0|${leadIn?.total}`, () => estProfile(L, tool, st, 0, 0, leadIn?.total))),
+              ...entry(tool, "endmill",
+                leadRec
+                  ? `leadinout tangent lead-in/lead-out arcs radius ` +
+                    `${leadRec.lead_radius_mm} mm angle ` +
+                    `${leadRec.lead_angle_deg} deg, overlap ` +
+                    `${leadRec.overlap_mm} mm, start ` +
+                    `(${leadRec.start_mm[0]},${leadRec.start_mm[1]}) on ` +
+                    `the ${leadRec.edge_length_mm} mm straight edge, ` +
+                    `tangent deviation 0 deg vs generic radial ` +
+                    `${leadRec.generic_tangent_deviation_deg.toFixed(1)} ` +
+                    `deg, recorded endmill dia ${leadRec.tool_dia_mm} mm`
+                  : "largest endmill that fits",
+                estMemo(`profile|${li}|${tool.id}|0|${leadIn?.total}`, () => estProfile(L, tool, st, 0, 0, leadIn?.total)) + leadSeconds),
               ...(leadIn !== undefined ? { lead_in_mm: leadIn.first } : {}),
             });
           } else {

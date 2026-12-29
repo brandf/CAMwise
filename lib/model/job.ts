@@ -53,6 +53,7 @@ import type { FlowlineRecord } from "./flowline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { RampEntryRecord } from "./ramp_entry.ts";
+import type { LeadInOutRecord } from "./lead_in_out.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -3132,6 +3133,15 @@ export interface LayerEstimate {
    * rings, and recorded config/crib endmill (never
    * invented, no substitution). Absent elsewhere. */
   rampentry?: RampEntryRecord;
+  /** Profile lead-in/out (v428leadinout): present
+   * only on a PROFILE_THRU profile layer the opt-in
+   * classifier measured — start point on the longest
+   * straight edge, tangent lead radius/angle,
+   * overlap, waste reach, tangent deviation vs the
+   * generic radial ramp, and recorded config/crib
+   * endmill (never invented, no substitution).
+   * Absent elsewhere. */
+  leadinout?: LeadInOutRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

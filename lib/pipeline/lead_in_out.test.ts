@@ -460,7 +460,11 @@ describe("lead-in/out e2e", () => {
     const cutMoves = JSON.parse(pristine) as Obj;
     for (const o of cutMoves.toolpaths.operations) {
       if (o.operation !== "profile") continue;
-      for (const m of o.moves) if (m.t === "feed" || m.t === "arc") m.z -= 3;
+      // Strip the tangent lead arcs (R6): the flown
+      // moves no longer match the record, sim must
+      // fail by name.
+      o.moves = o.moves.filter((m: Obj) =>
+        !(m.t === "arc" && Math.abs(Math.hypot(m.i, m.j) - 6) < 0.01));
     }
     writeFileSync(jobPath, JSON.stringify(cutMoves));
     const simCut = simVerifyEnvelope(out) as Obj;

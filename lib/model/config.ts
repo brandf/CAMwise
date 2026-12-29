@@ -754,6 +754,29 @@ export interface RampentryFlyConfig {
   stepover_mm?: number;
 }
 
+/** Profile lead-in/out fly (v428leadinout): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (generic radial ramp on-wall start,
+ * no lead-out/overlap). fly=true asks the classifier
+ * to measure the closed profile (perimeter, longest
+ * straight start edge) and fly tangent lead-in/out
+ * arcs + overlap with a recorded endmill: name it
+ * here (dia_mm) or record endmills in the tool crib
+ * (largest fitting the start-edge land). Optional
+ * radius_mm (dia/2..2*dia; absent dia), angle_deg
+ * (45..120; absent 90) and overlap_mm (dia/4..dia;
+ * absent dia/2). Tool data is NEVER invented and no
+ * silent substitution; no fitting endmill / no
+ * straight start edge names leadinout_not_flown and
+ * the generic profile stands. */
+export interface LeadinoutFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  radius_mm?: number;
+  angle_deg?: number;
+  overlap_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1578,6 +1601,11 @@ export interface Preferences {
    * blind pockets with a config/crib endmill at a
    * recorded ramp angle. */
   rampentry?: RampentryFlyConfig | false;
+  /** Profile lead-in/out fly opt-in (v428leadinout):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies
+   * tangent lead arcs with a config/crib endmill. */
+  leadinout?: LeadinoutFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1969,6 +1997,9 @@ export interface RunConfig {
   /** Ramp entry fly opt-in (v428rampentry),
    * same shape as Preferences.rampentry. */
   rampentry?: RampentryFlyConfig | false;
+  /** Profile lead-in/out fly opt-in (v428leadinout),
+   * same shape as Preferences.leadinout. */
+  leadinout?: LeadinoutFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2245,6 +2276,11 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   rampentry_fly?: RampentryFlyConfig;
+  /** Profile lead-in/out fly (v428leadinout): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  leadinout_fly?: LeadinoutFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

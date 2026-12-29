@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "trochoidalslot", "rampentry", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "trochoidalslot", "leadinout", "rampentry", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -814,6 +814,7 @@ const FLOWLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepover_mm", "raster_step
 const PECKDRILL_KEYS = new Set(["fly", "dia_mm", "peck_increment_mm", "retract_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
+const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2159,6 +2160,38 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "leadinout") {
+      // Profile lead-in/out fly (v428leadinout):
+      // opt-in only, sibling of trochoidalslot. false
+      // = off; an object must name fly true/false; a
+      // config endmill names dia_mm, the tangent arcs
+      // name radius_mm / angle_deg / overlap_mm (tool
+      // data never invented). Hostile values refuse
+      // by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: leadinout_invalid: 'leadinout' must be false or an object {fly, dia_mm?, radius_mm?, angle_deg?, overlap_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, LEADINOUT_KEYS, new Set(["fly"]), `${where}: leadinout`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: leadinout_fly_invalid: 'leadinout.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "radius_mm", "angle_deg", "overlap_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: leadinout_tool_invalid: 'leadinout.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : k === "radius_mm" ? "lead arc radius" : k === "angle_deg" ? "lead arc angle" : "overlap"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3403,6 +3436,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["rampentry"] !== undefined) {
     config.rampentry = validated["rampentry"] as RunConfig["rampentry"];
   }
+  if (validated["leadinout"] !== undefined) {
+    config.leadinout = validated["leadinout"] as RunConfig["leadinout"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -4136,6 +4172,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.rampentry.fly
   ) {
     base.rampentry_fly = { ...prefs.rampentry };
+  }
+  // Profile lead-in/out fly (v428leadinout): same
+  // opt-in resolution as trochoidalslot — config
+  // file wins over preferences, absent no key.
+  const fileLeadinout = file?.leadinout;
+  if (fileLeadinout !== undefined) {
+    if (fileLeadinout !== false && fileLeadinout.fly) {
+      base.leadinout_fly = { ...fileLeadinout };
+    }
+  } else if (
+    prefs?.leadinout !== undefined &&
+    prefs.leadinout !== false &&
+    prefs.leadinout.fly
+  ) {
+    base.leadinout_fly = { ...prefs.leadinout };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

@@ -3231,6 +3231,47 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        if (L.est.leadinout !== undefined) {
+          // Profile lead-in/out (v428leadinout): start
+          // point + bbox move with the part; tangent /
+          // outward / generic-outward are directions
+          // (rotate, never translate). Finite-only, so a
+          // hostile stored record stands verbatim for
+          // the generator/sim to refuse by name.
+          const li = L.est.leadinout as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const finiteRect = (v: unknown): v is [number, number, number, number] =>
+            Array.isArray(v) && v.length === 4 &&
+            v.every((n) => Number.isFinite(n));
+          if (finitePair(li.start_mm) && finiteRect(li.bbox_mm)) {
+            const [sx, sy] = pt(li.start_mm[0], li.start_mm[1]);
+            const [ax, ay] = pt(li.bbox_mm[0], li.bbox_mm[1]);
+            const [bx, by] = pt(li.bbox_mm[2], li.bbox_mm[3]);
+            const dir = (v: unknown): unknown => {
+              if (!finitePair(v) || T === null) return v;
+              const [nx, ny] = T.direction(v[0], v[1]);
+              return [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0];
+            };
+            L.est = {
+              ...L.est,
+              leadinout: {
+                ...li,
+                start_mm: [pyRound(sx, 3) + 0, pyRound(sy, 3) + 0],
+                bbox_mm: [
+                  pyRound(Math.min(ax, bx), 3) + 0,
+                  pyRound(Math.min(ay, by), 3) + 0,
+                  pyRound(Math.max(ax, bx), 3) + 0,
+                  pyRound(Math.max(ay, by), 3) + 0,
+                ],
+                tangent_mm: dir(li.tangent_mm),
+                outward_mm: dir(li.outward_mm),
+                generic_outward_mm: dir(li.generic_outward_mm),
+              } as never,
+            };
+          }
+        }
         if (L.est.ogee !== undefined) {
           const og = L.est.ogee as unknown as Record<string, unknown>;
           const finitePair = (v: unknown): v is [number, number] =>

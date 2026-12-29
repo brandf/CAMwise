@@ -120,8 +120,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -285,6 +285,57 @@ function contourMoves(segs: Seg[], z0: number, z1: number): Move[] {
     done += len;
   }
   return moves;
+}
+// First `lengthMm` of a closed contour as its own seg
+// list (v428leadinout overlap): split the segment the
+// length lands in; the caller flies it with
+// contourMoves / tabbedContourMoves from the contour
+// start, so the overlap is the contour's own geometry
+// re-flown, never a chord guess.
+function partialContour(segs: Seg[], lengthMm: number): Seg[] {
+  const out: Seg[] = [];
+  let done = 0;
+  for (const s of segs) {
+    const len = segLength(s);
+    if (done + len <= lengthMm + 1e-9) {
+      out.push(s);
+      done += len;
+      continue;
+    }
+    const rem = lengthMm - done;
+    if (rem <= 1e-9) break;
+    if (s.kind === "line") {
+      const f = rem / len;
+      out.push({ kind: "line", p1: s.p1, p2: {
+        x: s.p1.x + (s.p2.x - s.p1.x) * f,
+        y: s.p1.y + (s.p2.y - s.p1.y) * f,
+      } });
+    } else {
+      const span = arcSpan(s);
+      const a1 = s.ccw
+        ? s.a0 + span * (rem / len)
+        : s.a0 - span * (rem / len);
+      out.push({ kind: "arc", c: s.c, r: s.r, a0: s.a0, a1, ccw: s.ccw });
+    }
+    break;
+  }
+  return out;
+}
+// Travel tangent at a segment's start / end.
+function segTangentStart(s: Seg): Pt {
+  if (s.kind === "line") {
+    const L = dist(s.p1, s.p2) || 1;
+    return { x: (s.p2.x - s.p1.x) / L, y: (s.p2.y - s.p1.y) / L };
+  }
+  const p = segStart(s);
+  const rx = (p.x - s.c.x) / s.r, ry = (p.y - s.c.y) / s.r;
+  return s.ccw ? { x: -ry, y: rx } : { x: ry, y: -rx };
+}
+function segTangentEnd(s: Seg): Pt {
+  if (s.kind === "line") return segTangentStart(s);
+  const p = segEnd(s);
+  const rx = (p.x - s.c.x) / s.r, ry = (p.y - s.c.y) / s.r;
+  return s.ccw ? { x: -ry, y: rx } : { x: ry, y: -rx };
 }
 // Current XY = the last emitted move's end point (used for the
 // final retract; tracking it in a variable trips TS narrowing
@@ -13423,7 +13474,7 @@ function distributeTabs(perims: number[], count: number, length: number): number
   return out;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null, capSurfaces: TabCapSurface[] = [], commonlineTrim: CommonLineRecord | null = null): ToolpathEntry[] {
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null, capSurfaces: TabCapSurface[] = [], commonlineTrim: CommonLineRecord | null = null, clamps: { id: string; x: number; y: number; w: number; d: number }[] = []): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "profile");
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
@@ -13487,6 +13538,37 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     return recs.length ? recs : undefined;
   };
   const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
+  // Profile lead-in/out (v428leadinout): a layer
+  // carrying est.leadinout flies tangent lead arcs +
+  // overlap with the recorded endmill only. Hostile
+  // record / tool substitution / allowance finish /
+  // common-line trim / through-cut refuse by name —
+  // never a guessed start or a double-flown wall.
+  let leadRec: LeadInOutRecord | null = null;
+  if ((layer.est as { leadinout?: unknown } | undefined)
+        ?.leadinout !== undefined) {
+    const checked = validateLeadInOutRecord(
+      (layer.est as { leadinout?: unknown }).leadinout);
+    if ("error" in checked) {
+      fail("leadinout_record_missing",
+        `leadinout layer ${layer.layer} carries no usable est.leadinout record (${checked.error}) — refusing to guess the tangent lead arcs; re-plan from the STEP`);
+    }
+    leadRec = checked.record;
+    if (tool.kind !== "endmill" ||
+        Math.abs(tool.dia_mm - leadRec.tool_dia_mm) > 0.05) {
+      fail("leadinout_tool_mismatch",
+        `leadinout layer ${layer.layer} was classified for a recorded endmill dia ${leadRec.tool_dia_mm} mm, plan tool ${tool.id} is ${tool.kind} dia ${tool.dia_mm} mm — remedy: record the profile endmill in config leadinout.dia_mm or the tool crib, never substitute`);
+    }
+    if (isThroughCut || allowance > 0 || commonlineTrim !== null) {
+      fail("leadinout_plan_mismatch",
+        `leadinout layer ${layer.layer} is ${isThroughCut ? "a through-cut" : allowance > 0 ? `an allowance finish (${allowance} mm)` : "common-line trimmed"} — tangent lead arcs fly the closed outer profile only, never double-flown; remedy: drop the allowance/commonline or re-plan without leadinout.fly`);
+    }
+    if (Math.abs(layer.cut_depth - leadRec.depth_mm) > 0.05 ||
+        Math.abs(layer.start_depth) > 0.05) {
+      fail("leadinout_record_mismatch",
+        `leadinout layer ${layer.layer} start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${leadRec.depth_mm} mm — re-plan from the STEP`);
+    }
+  }
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
     // A through-cut climbs CCW (the offset as emitted) and an outer
@@ -13564,13 +13646,182 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // (see rotateLoopStart) — read from the canonical traversal, so
   // the tie pick does not rotate with the outline origin.
   // Through-cuts ramp along the slot from the canonical start.
-  if (!isThroughCut && commonlineTrim === null) {
+  if (!isThroughCut && commonlineTrim === null && leadRec === null) {
     contours.forEach((c) => {
       const { p } = farthestPoint(c.segs);
       c.segs = rotateLoopStart(c.segs, p);
       c.perim = contourLength(c.segs);
     });
   }
+  // Lead-in/out start (v428leadinout): rotate the
+  // single offset contour to the measured start
+  // (wall start + outward*toolR on the longest
+  // straight edge) instead of the farthest corner.
+  // Multiple contours / start not on the contour /
+  // tangent or outward disagreeing with the record
+  // refuse by name (ambiguous profile).
+  const leadNote = leadRec
+    ? `leadinout tangent lead-in/lead-out arcs radius ` +
+      `${leadRec.lead_radius_mm} mm angle ${leadRec.lead_angle_deg} deg, ` +
+      `overlap ${leadRec.overlap_mm} mm past start ` +
+      `(${leadRec.start_mm[0]},${leadRec.start_mm[1]}), arc ` +
+      `${leadRec.arc_length_mm} mm at level depth in the waste ` +
+      `before wall contact, tangent deviation 0 deg vs generic ` +
+      `radial ${leadRec.generic_tangent_deviation_deg.toFixed(1)} deg, ` +
+      `recorded endmill dia ${leadRec.tool_dia_mm} mm`
+    : "";
+  // Outward normal from travel tangent + contour
+  // orientation: CW contour outward is left of travel,
+  // CCW outward is right of travel.
+  const leadOutward = (segs: Seg[], tangent: Pt): Pt => {
+    const area = areaOf(loopPoints({ segs }));
+    return area < 0
+      ? { x: -tangent.y, y: tangent.x }
+      : { x: tangent.y, y: -tangent.x };
+  };
+  if (leadRec !== null) {
+    if (contours.length !== 1) {
+      fail("leadinout_ambiguous",
+        `leadinout layer ${layer.layer} produced ${contours.length} offset contours — tangent lead arcs are measured on one closed outer profile only; remedy: remodel as a single closed profile or hand-cut`);
+    }
+    const c = contours[0]!;
+    const target = {
+      x: leadRec.start_mm[0] + leadRec.outward_mm[0] * toolR,
+      y: leadRec.start_mm[1] + leadRec.outward_mm[1] * toolR,
+    };
+    c.segs = rotateLoopStart(c.segs, target);
+    c.perim = contourLength(c.segs);
+    const start = segStart(c.segs[0]!);
+    if (dist(start, target) > 0.05) {
+      fail("leadinout_start_mismatch",
+        `leadinout layer ${layer.layer} offset contour start (${start.x.toFixed(2)},${start.y.toFixed(2)}) does not reach the measured start (${target.x.toFixed(2)},${target.y.toFixed(2)}) — refusing to guess the tangent point; re-plan from the STEP`);
+    }
+    // Offset contour perimeter = wall perimeter +
+    // 2*pi*toolR (Steiner, outer parallel curve).
+    const expectedPerim = leadRec.perimeter_mm + 2 * Math.PI * toolR;
+    if (Math.abs(c.perim - expectedPerim) >
+        0.5 + 0.01 * leadRec.perimeter_mm) {
+      fail("leadinout_perimeter_mismatch",
+        `leadinout layer ${layer.layer} offset contour perimeter ${c.perim.toFixed(2)} mm does not match the record perimeter ${leadRec.perimeter_mm} mm + 2*pi*tool radius (${expectedPerim.toFixed(2)} mm) — re-plan from the STEP`);
+    }
+    // Start is the midpoint of the straight edge:
+    // both straight remainders of the offset contour
+    // from the target must reach edge_length/2 (a
+    // moved start near a corner fails by name).
+    {
+      const first = c.segs[0]!;
+      const last = c.segs[c.segs.length - 1]!;
+      const half = leadRec.edge_length_mm / 2;
+      if (first.kind !== "line" || last.kind !== "line" ||
+          segLength(first) < half - 0.05 ||
+          segLength(last) < half - 0.05) {
+        fail("leadinout_start_mismatch",
+          `leadinout layer ${layer.layer} measured start (${leadRec.start_mm[0]},${leadRec.start_mm[1]}) is not the midpoint of a ${leadRec.edge_length_mm} mm straight edge on the offset contour — refusing to fly lead arcs into a corner; re-plan from the STEP`);
+      }
+    }
+    const tangent = segTangentStart(c.segs[0]!);
+    const outward = leadOutward(c.segs, tangent);
+    if (Math.abs(tangent.x * leadRec.tangent_mm[0] +
+          tangent.y * leadRec.tangent_mm[1]) < 0.99 ||
+        outward.x * leadRec.outward_mm[0] +
+          outward.y * leadRec.outward_mm[1] < 0.99) {
+      fail("leadinout_start_mismatch",
+        `leadinout layer ${layer.layer} contour tangent/outward at the measured start disagree with the record — refusing to fly a non-tangent lead arc; re-plan from the STEP`);
+    }
+    // Neighbour/clamp collision: sample both lead arcs
+    // (lead-out at the overlap end) — the tool disc
+    // must clear neighbour outlines and clamps in the
+    // waste, else refuse by name (never cap the arc
+    // silently into a non-tangent entry).
+    const A = leadRec.lead_angle_deg * Math.PI / 180;
+    const R = leadRec.lead_radius_mm;
+    const arcPts = (S: Pt, tg: Pt, n: Pt, leadIn: boolean): Pt[] => {
+      const pts: Pt[] = [];
+      for (let i = 0; i <= 16; i++) {
+        const th = A * i / 16;
+        pts.push(leadIn
+          ? { x: S.x + n.x * R * (1 - Math.cos(th)) - tg.x * R * Math.sin(th),
+              y: S.y + n.y * R * (1 - Math.cos(th)) - tg.y * R * Math.sin(th) }
+          : { x: S.x + n.x * R * (1 - Math.cos(th)) + tg.x * R * Math.sin(th),
+              y: S.y + n.y * R * (1 - Math.cos(th)) + tg.y * R * Math.sin(th) });
+      }
+      return pts;
+    };
+    const partial = partialContour(c.segs, leadRec.overlap_mm);
+    const endSeg = partial[partial.length - 1]!;
+    const E = segEnd(endSeg);
+    const tE = segTangentEnd(endSeg);
+    const nE = leadOutward(c.segs, tE);
+    const pts = [
+      ...arcPts(start, tangent, outward, true),
+      ...arcPts(E, tE, nE, false),
+    ];
+    for (const ko of keepOut.filter((k) => k.name !== part.name)) {
+      for (const q of pts) {
+        if (segKeepOutDist(q, q, ko) < toolR - 1e-9) {
+          fail("leadinout_neighbour_collision",
+            `leadinout layer ${layer.layer}: neighbour part ${ko.name} stands inside the tangent lead arc waste reach ${leadRec.waste_reach_mm} mm — move the parts apart, record a smaller lead radius/tool, or generic-profile the part`);
+        }
+      }
+    }
+    for (const cl of clamps) {
+      const rect = {
+        x0: cl.x - cl.w / 2, y0: cl.y - cl.d / 2,
+        x1: cl.x + cl.w / 2, y1: cl.y + cl.d / 2,
+      };
+      for (const q of pts) {
+        if (segRectDist(q, q, rect) < toolR - 1e-9) {
+          fail("leadinout_clamp_collision",
+            `leadinout layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the tangent lead arc — move the clamp out of the waste reach ${leadRec.waste_reach_mm} mm or generic-profile the part`);
+        }
+      }
+    }
+  }
+  // Wrap one contour traversal in tangent lead-in/out
+  // arcs + overlap (v428leadinout). Lead-in descends
+  // zFrom -> zIn along the arc (at level depth before
+  // wall contact); body + overlap are caller-built at
+  // their z; lead-out exits flat at the overlap end z.
+  const leadWrap = (
+    c: Contour, zFrom: number, zIn: number,
+    body: Move[], overlap: Move[], zOutEnd?: number,
+  ): Move[] => {
+    const rec = leadRec!;
+    const A = rec.lead_angle_deg * Math.PI / 180;
+    const R = rec.lead_radius_mm;
+    const S = segStart(c.segs[0]!);
+    const tg = segTangentStart(c.segs[0]!);
+    const n = leadOutward(c.segs, tg);
+    const P0 = {
+      x: S.x + n.x * R * (1 - Math.cos(A)) - tg.x * R * Math.sin(A),
+      y: S.y + n.y * R * (1 - Math.cos(A)) - tg.y * R * Math.sin(A),
+    };
+    // Arc centre S + n*R; cw when cross(-n, t) < 0.
+    const cwIn = (-n.x) * tg.y - (-n.y) * tg.x < 0;
+    const moves: Move[] = [
+      mvRapid(P0.x, P0.y, clearanceZ),
+      mvFeed(P0.x, P0.y, zFrom),
+      mvArc(S.x, S.y, zIn,
+        n.x * R * Math.cos(A) + tg.x * R * Math.sin(A),
+        n.y * R * Math.cos(A) + tg.y * R * Math.sin(A), cwIn),
+      ...body,
+      ...overlap,
+    ];
+    const partial = partialContour(c.segs, rec.overlap_mm);
+    const endSeg = partial[partial.length - 1]!;
+    const E = segEnd(endSeg);
+    const tE = segTangentEnd(endSeg);
+    const nE = leadOutward(c.segs, tE);
+    const P1 = {
+      x: E.x + nE.x * R * (1 - Math.cos(A)) + tE.x * R * Math.sin(A),
+      y: E.y + nE.y * R * (1 - Math.cos(A)) + tE.y * R * Math.sin(A),
+    };
+    const cwOut = (-nE.x) * tE.y - (-nE.y) * tE.x < 0;
+    const zOut = zOutEnd ??
+      (overlap.length ? overlap[overlap.length - 1]!.z : zIn);
+    moves.push(mvArc(P1.x, P1.y, zOut, nE.x * R, nE.y * R, cwOut));
+    return moves;
+  };
   // Common-line trim (v428commonline): the shared
   // centreline segment of this profile's offset contour
   // is flown once by the COMMONLINE operation; remove
@@ -13742,7 +13993,39 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     };
     contours.forEach((c, ci) => {
       const start = segStart(c.segs[0]);
-      if (li === 0 && commonlineTrim !== null) {
+      if (leadRec !== null) {
+        // Tangent lead-in/out (v428leadinout): descend
+        // along the lead arc in the waste to the level,
+        // fly the contour flat, overlap, lead out —
+        // no on-wall plunge/ramp landing at the start
+        // on any level.
+        const at0 = lastXY(entry.moves);
+        if (at0) entry.moves.push(mvRapid(at0.x, at0.y, clearanceZ));
+        if (isBottom && useTabs) {
+          // Bottom rough level rides tab height: a flat
+          // body/overlap/lead-out at tab height would
+          // read as a giant tab atom to the sim and
+          // leave the tab band uncut in its model.
+          // Helical body prevZ -> tab height (generic
+          // form), no overlap here (the tabbed bottom
+          // traversal below carries it), lead-out
+          // rising back to prevZ in the waste.
+          entry.moves.push(...leadWrap(
+            c, prevZ, prevZ,
+            contourMoves(c.segs, prevZ, bottomZ),
+            [], prevZ,
+          ));
+        } else {
+          entry.moves.push(...leadWrap(
+            c, li === 0 ? zTop + 0.5 : prevZ, bottomZ,
+            contourMoves(c.segs, bottomZ, bottomZ),
+            contourMoves(
+              partialContour(c.segs, leadRec.overlap_mm),
+              bottomZ, bottomZ),
+          ));
+        }
+        if (li === 0) entry.notes.push(leadNote);
+      } else if (li === 0 && commonlineTrim !== null) {
         // Trimmed open chain: entry ramps down along the
         // chain itself from its start corner (the shared
         // segment beside it is already cut by the
@@ -13851,6 +14134,31 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         // the start, else zBot).
         const firstTab = lifted.some(([a, b]) => 0 >= a && 0 <= b);
         const entryZ = firstTab ? tabHeight : zBot;
+        if (leadRec !== null) {
+          // Tabbed bottom traversal wrapped in tangent
+          // arcs: lead in flat at the entry z, tabbed
+          // contour, tab-aware overlap (rides tab
+          // height over a lifted span), lead out.
+          const at0 = lastXY(entry.moves);
+          if (at0) entry.moves.push(mvRapid(at0.x, at0.y, clearanceZ));
+          const body = tabbedContourMoves(
+            c.segs, zBot, tabThick, lifted, entryZ);
+          const overlapStartZ = body.length
+            ? body[body.length - 1]!.z : entryZ;
+          const overlapMoves = tabbedContourMoves(
+            partialContour(c.segs, leadRec.overlap_mm),
+            zBot, tabThick, lifted, overlapStartZ);
+          const overlapEndZ = overlapMoves.length
+            ? overlapMoves[overlapMoves.length - 1]!.z : entryZ;
+          entry.moves.push(...leadWrap(
+            // Descend/rise through tab height along the
+            // arcs so no level tab-height run outside a
+            // real tab atom reaches the sim.
+            c, entryZ + tabThick, entryZ, body, overlapMoves,
+            Math.abs(overlapEndZ - (zBot + tabThick)) < 1e-9
+              ? overlapEndZ + tabThick : overlapEndZ,
+          ));
+        } else {
         const at = lastXY(entry.moves);
         let startZ: number;
         if (at && dist(at, start) > 0.001) {
@@ -13862,6 +14170,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
           startZ = tabHeight;
         }
         entry.moves.push(...tabbedContourMoves(c.segs, zBot, tabThick, lifted, startZ));
+        }
       });
     }
     // Bottom pass, tab-less: one more full traversal flat at
@@ -13876,6 +14185,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     if (isBottom && !useTabs) {
       contours.forEach((c) => {
         const start = segStart(c.segs[0]);
+        if (leadRec !== null) {
+          const at0 = lastXY(entry.moves);
+          if (at0) entry.moves.push(mvRapid(at0.x, at0.y, clearanceZ));
+          entry.moves.push(...leadWrap(
+            c, zBot, zBot,
+            contourMoves(c.segs, zBot, zBot),
+            contourMoves(
+              partialContour(c.segs, leadRec.overlap_mm), zBot, zBot),
+          ));
+          return;
+        }
         const at = lastXY(entry.moves);
         if (at && dist(at, start) > 0.001) {
           entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
@@ -15526,7 +15846,19 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
               }),
             })
-          : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0), clTrim);
+          : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0), clTrim,
+              // Clamps for the leadinout arc check
+              // (v428leadinout); unused otherwise.
+              (((job.workholding ?? null) as {
+                clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+              } | null)?.clamps ?? []).flatMap((c) => {
+                if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+                if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+                const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+                const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+                const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+                return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+              }));
         if (clTrim !== null) {
           for (const e of made) {
             e.notes.push(
