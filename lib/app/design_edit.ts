@@ -9,8 +9,10 @@
 // verify-then-commit, never edit-in-place:
 //
 //   1. the candidate text is written beside the target as a
-//      hidden sibling (same directory, so its bare "brepjs"
-//      import resolves exactly like the real program's);
+//      hidden sibling (same directory, so its relative
+//      imports resolve exactly like the real program's; its
+//      bare "brepjs" import aliases to the repo pinned copy
+//      wherever the target lives, v429designresolve);
 //   2. runProgram (V5.2) builds it and verifies one valid
 //      solid + STEP round-trip — brep valid;
 //   3. classifyStep (check mode, writes nothing) classifies

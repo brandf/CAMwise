@@ -920,16 +920,13 @@ async function callTool(
           // Page proposals name the exact outcome on the card
           // (V5.6): the field+value, or the action plus the
           // field values currently on the page.
+          // editDesignProgram's card summary + argument
+          // values are computed in requestPanelApproval from
+          // the on-disk program vs the proposal
+          // (v429designresolve) — no summary passed here.
           ...(normalizedPageArgs
             ? { summary: pageApprovalSummary(tool.name, normalizedPageArgs) }
-            : tool.name === "editDesignProgram"
-              ? {
-                  summary:
-                    `edit design program ${String(args.source).split(/[\\/]/).filter(Boolean).pop() ?? String(args.source)} ` +
-                    `(${typeof args.program === "string" ? args.program.length : 0} chars) — ` +
-                    "commits only if brep-valid + cuttable; last-good preserved on refusal",
-                }
-              : tool.name === "sendDesignToJobPrep"
+            : tool.name === "sendDesignToJobPrep"
                 ? {
                     summary:
                       `send design ${String(args.source).split(/[\\/]/).filter(Boolean).pop() ?? String(args.source)} to Job Prep` +

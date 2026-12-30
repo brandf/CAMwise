@@ -23,6 +23,30 @@
 // with the install remedy. preflightDesign() is the setup
 // verification (scripts/setup.ts).
 //
+// Programs outside the tree (v429designresolve): Brandon's
+// .brep.ts files live in home/design or his projects, and
+// Bun resolves a bare "brepjs" specifier upward from the
+// program file — outside the tree that finds nothing (or a
+// shadowing copy with an unregistered kernel), and the old
+// remedy ("bun install in the repo") could not fix it. A
+// runtime Bun.plugin onLoad transform, active only while a
+// program (and its relative helpers) loads/builds — runs
+// are serialized, so the window is exact — rewrites bare
+// brepjs specifiers (exact + subpaths) to the repo's pinned
+// copy resolved from this module: the same module instance
+// design/ registers, wherever the program lives, and a
+// shadowing node_modules/brepjs beside the program is
+// never consulted. brepjs/quick (its own kernel init) and
+// unresolvable subpaths rewrite to a refusal module and
+// refuse by name with the true remedy. Bun's runtime
+// onResolve does not fire for file imports (measured
+// v429designresolve), hence the onLoad rewrite; it is a
+// specifier-context regex, so a string/comment containing
+// exact import syntax for brepjs would also be rewritten —
+// accepted, it cannot change program semantics beyond that
+// literal. Outside the active window the transform returns
+// file contents unmodified.
+//
 // Kernel ownership — single occt-wasm instance: kernel/
 // owns init (createKernel, the quiet-print factory).
 // design/ registers brepjs's OcctWasmAdapter over that same
@@ -119,6 +143,165 @@ function loadBrep(): Promise<BrepModule> {
     throw dependencyMissing(e instanceof Error ? e.message : String(e));
   });
   return brepPromise;
+}
+
+/** The named refusal when the repo brepjs IS installed and
+ * loadable (loadBrep already succeeded) but a program's own
+ * brepjs import cannot be honoured — an unresolvable
+ * subpath, or a different copy reached by absolute path
+ * whose kernel was never registered. The remedy is true:
+ * fix the import; installing brepjs beside the program
+ * would create the second-copy problem, and reinstalling
+ * in the repo cannot fix a bad specifier. */
+function programDependencyMissing(
+  programPath: string,
+  detail: string,
+): CamwiseError {
+  const pin = pinnedBrepVersion();
+  return new CamwiseError(
+    "design_dependency_missing",
+    `brepjs${pin ? ` ${pin}` : ""} is installed in the CAMwise repo ` +
+      `and aliased for design programs wherever they live, but design ` +
+      `program ${programPath} could not use it: ${detail}. Remedy: ` +
+      `import from "brepjs" (or a valid brepjs subpath) — do not ` +
+      `install brepjs beside the program; a second copy carries an ` +
+      `unregistered kernel and breaks single-kernel ownership.`,
+    1,
+  );
+}
+
+// ------------------------------------------------ brepjs alias
+// See the file header (v429designresolve). The transform is
+// registered once per process, on first design use after
+// loadBrep proves the repo copy loadable; it rewrites only
+// while aliasActive (one serialized program load+build).
+
+let aliasRegistered = false;
+let aliasActive = false;
+/** First refusal the transform rewrote during the active
+ * window, so the load/build catch can name the specifier. */
+let aliasRefusal: { kind: "quick" | "unresolvable"; specifier: string } | null =
+  null;
+const resolvedSpecifiers = new Map<string, string | null>();
+
+/** Resolve a bare brepjs specifier against the repo copy
+ * (from this module, so the pinned install design/ itself
+ * loads); null when the subpath does not exist. */
+function resolveBrepSpecifier(specifier: string): string | null {
+  let resolved = resolvedSpecifiers.get(specifier);
+  if (resolved === undefined) {
+    try {
+      resolved = Bun.resolveSync(specifier, import.meta.url);
+    } catch {
+      resolved = null;
+    }
+    resolvedSpecifiers.set(specifier, resolved);
+  }
+  return resolved;
+}
+
+const BRE_SPECIFIER_RE =
+  /(\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s*)(["'`])(brepjs(?:\/[^"'`\s]*)?)\2/g;
+
+/** Rewrite bare brepjs specifiers in one module's source to
+ * the repo pinned copy (absolute path, same instance), or
+ * to the refusal module for brepjs/quick and unresolvable
+ * subpaths. */
+function rewriteBrepSpecifiers(source: string): string {
+  if (!source.includes("brepjs")) return source;
+  const refusalModule = join(import.meta.dir, "brepjs_refusal.ts");
+  return source.replace(
+    BRE_SPECIFIER_RE,
+    (whole, prefix: string, _quote: string, specifier: string) => {
+      if (specifier === "brepjs/quick" || specifier.startsWith("brepjs/quick/")) {
+        aliasRefusal ??= { kind: "quick", specifier };
+        return `${prefix}${JSON.stringify(`${refusalModule}?kind=quick`)}`;
+      }
+      const resolved = resolveBrepSpecifier(specifier);
+      if (resolved === null) {
+        aliasRefusal ??= { kind: "unresolvable", specifier };
+        return `${prefix}${JSON.stringify(`${refusalModule}?kind=unresolvable`)}`;
+      }
+      return `${prefix}${JSON.stringify(resolved)}`;
+    },
+  );
+}
+
+function loaderFor(path: string): "ts" | "tsx" | "js" | "jsx" {
+  if (/\.tsx$/i.test(path)) return "tsx";
+  if (/\.jsx$/i.test(path)) return "jsx";
+  if (/\.(?:ts|mts|cts)$/i.test(path)) return "ts";
+  return "js";
+}
+
+/** Register the alias transform once. node_modules is
+ * excluded (the pinned copy's own files load untouched);
+ * every other JS/TS module load returns its contents,
+ * rewritten only inside the active window. */
+function ensureBrepAlias(): void {
+  if (aliasRegistered) return;
+  Bun.plugin({
+    name: "camwise-brepjs-alias",
+    setup(build) {
+      build.onLoad(
+        {
+          filter:
+            /^(?!.*[\\/]node_modules[\\/]).*\.(?:ts|mts|cts|tsx|js|mjs|cjs|jsx)(\?.*)?$/,
+        },
+        (args) => {
+          const path = args.path.split("?")[0]!;
+          const source = readFileSync(path, "utf-8");
+          return {
+            contents: aliasActive ? rewriteBrepSpecifiers(source) : source,
+            loader: loaderFor(path),
+          };
+        },
+      );
+    },
+  });
+  aliasRegistered = true;
+}
+
+/** Map a program load/build failure to its named refusal:
+ * the transform's recorded refusal first (quick /
+ * unresolvable subpath, specifier named), then a
+ * different-copy dependency failure, else the program. */
+function programLoadRefusal(programPath: string, e: unknown): CamwiseError {
+  const detail = e instanceof Error ? e.message : String(e);
+  // Only the refusal module's own failure maps to the
+  // recorded specifier — its marker throw, or the link
+  // error a named import from it produces before evaluation
+  // (measured: "Export named 'box' not found in module
+  // '.../brepjs_refusal.ts?kind=unresolvable'"). A program
+  // that caught that import and later threw something else
+  // keeps its own error.
+  const refusal = detail.includes("camwise-design-refusal:") ||
+      detail.includes("brepjs_refusal.ts")
+    ? aliasRefusal : null;
+  if (refusal?.kind === "quick") {
+    return programInvalid(
+      programPath,
+      `imports "${refusal.specifier}", which initialises its own ` +
+        `occt-wasm kernel — design programs share the one CAMwise ` +
+        `kernel; import from "brepjs" instead (aliased to the repo's ` +
+        `pinned copy wherever the program lives)`,
+    );
+  }
+  if (refusal?.kind === "unresolvable") {
+    return programDependencyMissing(
+      programPath,
+      `the import "${refusal.specifier}" does not resolve in the ` +
+        `repo's brepjs install`,
+    );
+  }
+  if (isDependencyFailure(e)) {
+    return programDependencyMissing(
+      programPath,
+      `it resolved a different brepjs copy than the CAMwise repo's ` +
+        `(${detail})`,
+    );
+  }
+  return programInvalid(programPath, `failed to load: ${detail}`);
 }
 
 /** The installed brepjs version, read from the resolved
@@ -280,6 +463,10 @@ export async function preflightDesign(): Promise<{
   kernel: "registered";
 }> {
   const brep = await loadBrep();
+  // Prove the outside-tree alias mechanism registers too
+  // (v429designresolve): setup verification covers the
+  // loader a home/design program will actually use.
+  ensureBrepAlias();
   const createdRegistration = registered === null;
   await ensureKernel(brep, undefined);
   const version = installedBrepVersion() ?? pinnedBrepVersion() ?? "unknown";
@@ -326,6 +513,15 @@ async function runProgramInner(
   // (measured v428designtab: renamed partName stuck).
   let build: unknown;
   let partName: string | null = null;
+  // Alias window (v429designresolve): bare brepjs specifiers
+  // in the program and its relative helpers rewrite to the
+  // repo pinned copy while it loads and builds (a build may
+  // dynamic-import a helper). Runs are serialized, so no
+  // other program's load interleaves; the window closes on
+  // every outcome below.
+  ensureBrepAlias();
+  aliasRefusal = null;
+  aliasActive = true;
   try {
     const hash = createHash("sha256")
       .update(readFileSync(absProgram)).digest("hex").slice(0, 16);
@@ -351,20 +547,12 @@ async function runProgramInner(
       partName = declared;
     }
   } catch (e) {
+    aliasActive = false;
     if (e instanceof CamwiseError) throw e;
-    if (isDependencyFailure(e)) {
-      throw dependencyMissing(
-        `design program ${absProgram} could not load brepjs ` +
-          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
-          "must resolve the CAMwise repo's own brepjs install",
-      );
-    }
-    throw programInvalid(
-      absProgram,
-      `failed to load: ${e instanceof Error ? e.message : String(e)}`,
-    );
+    throw programLoadRefusal(absProgram, e);
   }
   if (typeof build !== "function") {
+    aliasActive = false;
     throw programInvalid(
       absProgram,
       "no build function (default-export a function returning one brepjs solid)",
@@ -376,17 +564,20 @@ async function runProgramInner(
     returned = await (build as () => unknown)();
   } catch (e) {
     if (e instanceof CamwiseError) throw e;
-    if (isDependencyFailure(e)) {
-      throw dependencyMissing(
-        `design program ${absProgram} hit an unregistered brepjs kernel ` +
-          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
-          "resolved a different brepjs copy than the CAMwise repo's",
-      );
+    // A dynamic import inside build can hit the same
+    // recorded refusal / different-copy failures as load.
+    if (
+      (e instanceof Error && e.message.includes("camwise-design-refusal:")) ||
+      isDependencyFailure(e)
+    ) {
+      throw programLoadRefusal(absProgram, e);
     }
     throw programInvalid(
       absProgram,
       `build threw: ${e instanceof Error ? e.message : String(e)}`,
     );
+  } finally {
+    aliasActive = false;
   }
 
   try {
@@ -558,9 +749,10 @@ async function runProgramInner(
   } catch (e) {
     if (e instanceof CamwiseError) throw e;
     if (isDependencyFailure(e)) {
-      throw dependencyMissing(
-        `design program ${absProgram} hit an unregistered brepjs kernel ` +
-          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
+      throw programDependencyMissing(
+        absProgram,
+        `it hit an unregistered brepjs kernel ` +
+          `(${e instanceof Error ? e.message : String(e)}) — it ` +
           "resolved a different brepjs copy than the CAMwise repo's",
       );
     }

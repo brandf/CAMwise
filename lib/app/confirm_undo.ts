@@ -144,6 +144,90 @@ export function humanArgumentValues(
     }));
 }
 
+/** The editDesignProgram approval card (v429designresolve):
+ * the human approves a change they can read — removed/added
+ * source lines vs the program on disk — never a fragment of
+ * the proposed program text (the old card showed the
+ * path-tail truncation of the whole program). Diff is
+ * common-prefix/suffix line trim: exact for the parametric
+ * one-line edit, honest counts for larger rewrites, and
+ * linear on hostile-size input. */
+export function designEditApproval(
+  source: unknown,
+  program: unknown,
+): { argument_values: ApprovalArgumentValue[]; summary: string } {
+  const sourcePath = typeof source === "string" ? source : "";
+  const base = sourcePath.split(/[\\/]/).filter(Boolean).pop() ??
+    "design program";
+  const proposed = typeof program === "string" ? program : "";
+  const linesOf = (text: string): string[] => {
+    const lines = text.split("\n");
+    if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    return lines;
+  };
+  const newLines = linesOf(proposed);
+  const tail =
+    "commits only if brep-valid + cuttable; last-good preserved on refusal";
+  let change: string;
+  let summary: string;
+  let current: string | null = null;
+  if (sourcePath && existsSync(sourcePath)) {
+    try {
+      current = readFileSync(sourcePath, "utf-8");
+    } catch {
+      current = null;
+    }
+  }
+  if (current === null) {
+    change = sourcePath && existsSync(sourcePath)
+      ? `proposed program (${newLines.length} lines)`
+      : `new program (${newLines.length} lines)`;
+    summary = `${change.startsWith("new") ? "create" : "edit"} design ` +
+      `program ${base} (${newLines.length} lines) — ${tail}`;
+  } else if (current === proposed) {
+    change = `no source change (identical, ${newLines.length} lines)`;
+    summary = `edit design program ${base}: no source change — ${tail}`;
+  } else {
+    const oldLines = linesOf(current);
+    let prefix = 0;
+    while (
+      prefix < oldLines.length && prefix < newLines.length &&
+      oldLines[prefix] === newLines[prefix]
+    ) prefix++;
+    let suffix = 0;
+    while (
+      suffix < oldLines.length - prefix &&
+      suffix < newLines.length - prefix &&
+      oldLines[oldLines.length - 1 - suffix] ===
+        newLines[newLines.length - 1 - suffix]
+    ) suffix++;
+    const removed = oldLines.slice(prefix, oldLines.length - suffix);
+    const added = newLines.slice(prefix, newLines.length - suffix);
+    const show = (line: string): string => {
+      const clean = line.trim().replace(/[\u0000-\u001f\u007f]/g, "");
+      return clean.length > 48 ? `${clean.slice(0, 45)}…` : clean;
+    };
+    const parts: string[] = [];
+    if (removed.length > 0) parts.push(`- ${show(removed[0]!)}`);
+    if (added.length > 0) parts.push(`+ ${show(added[0]!)}`);
+    const more = (removed.length > 1 ? `-${removed.length - 1} more` : "") +
+      (added.length > 1
+        ? `${removed.length > 1 ? "/" : ""}+${added.length - 1} more`
+        : "");
+    change = parts.join(" ") + (more ? ` (${more} lines)` : "");
+    if (change.length > 96) change = `${change.slice(0, 93)}…`;
+    summary = `edit design program ${base}: ${parts.join(" ")}` +
+      (more ? ` (${more} lines)` : "") + ` — ${tail}`;
+  }
+  return {
+    argument_values: [
+      { key: "source", value: base.slice(0, 96) },
+      { key: "change", value: change },
+    ],
+    summary,
+  };
+}
+
 export interface ApprovalRequest {
   id: string;
   tool: string;
@@ -368,6 +452,13 @@ export async function requestPanelApproval(input: {
   const timeoutMs = input.timeoutMs ?? confirmTimeoutMs();
   const id = crypto.randomUUID();
   const now = Date.now();
+  // editDesignProgram card (v429designresolve): the change
+  // summary is computed from the program on disk vs the
+  // proposal, overriding any caller summary — a char count
+  // or program fragment is not approvable information.
+  const designEdit = input.tool === "editDesignProgram"
+    ? designEditApproval(input.arguments.source, input.arguments.program)
+    : null;
   const request: ApprovalRequest = {
     id,
     tool: input.tool,
@@ -376,9 +467,11 @@ export async function requestPanelApproval(input: {
     client: input.client,
     job_dir: input.jobDir,
     argument_keys: Object.keys(input.arguments).slice(0, 12),
-    argument_values: humanArgumentValues(input.arguments),
-    summary: input.summary
-      ? input.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+    argument_values: designEdit?.argument_values ??
+      humanArgumentValues(input.arguments),
+    summary: (designEdit?.summary ?? input.summary)
+      ? (designEdit?.summary ?? input.summary)!
+          .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
       : null,
     binding: bindingFor({
       id,
