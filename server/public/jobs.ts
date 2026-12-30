@@ -24,6 +24,8 @@
  * API calls this module makes (exact shapes):
  *
  *   GET  /api/jobs            -> { jobs: [{ id, created, status,
+ *                             status_label (plain stage label,
+ *                             v429jobstatus),
  *                             job_version, summary: { parts, layers,
  *                             flags, z_zero, plan: { id, tools[], tool_changes,
  *                             total_seconds, minutes } } | null,
@@ -118,6 +120,9 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     id: string;
     created?: string;
     status?: string;
+    // Plain stage label from the server derivation
+    // (v429jobstatus): "Planned — no toolpaths yet", etc.
+    status_label?: string;
     cancelled?: boolean;
     job_version?: number;
     summary?: JobListSummary | null;
@@ -222,6 +227,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     selectedId: string | null;
     job: UiJob | null;
     detailStatus: string | null;
+    detailStatusLabel: string | null;
     detailCancelled: boolean;
     canRerunFromInputs: boolean;
     jobError: ApiError | null;
@@ -670,9 +676,24 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     return (typeof v === 'number') ? v : 2;
   }
 
-  function statusText(status: string | null | undefined, cancelled?: boolean): string {
+  // The badge label: the server's plain stage label when it
+  // sent one (v429jobstatus — status derives from job.json
+  // stage stamps, Complete only with verified G-code); the
+  // fallback map keeps an older payload honest too, never a
+  // bare "Complete" for a stage status.
+  function statusText(
+    status: string | null | undefined,
+    cancelled?: boolean,
+    label?: string | null,
+  ): string {
+    if (label) return label;
     if (status === 'running') return 'Running…';
-    if (status === 'complete') return 'Complete';
+    if (status === 'complete') return 'Complete — G-code verified';
+    if (status === 'no_plan') return 'No plan yet — nothing to cut';
+    if (status === 'planned') return 'Planned — no toolpaths yet';
+    if (status === 'toolpaths') return 'Toolpaths ready — not sim-verified';
+    if (status === 'sim_verified') return 'Sim-verified — no G-code yet';
+    if (status === 'gcode_unverified') return 'G-code posted — unverified, do not run';
     if (status === 'failed') return 'Failed';
     if (status === 'interrupted') return 'Interrupted' + (cancelled ? ' (cancelled)' : '');
     if (status === 'invalid') return 'Invalid (job file unreadable)';
@@ -733,6 +754,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     selectedId: null,
     job: null, // job object from GET /api/jobs/:id
     detailStatus: null,
+    detailStatusLabel: null,
     detailCancelled: false,
     canRerunFromInputs: false,
     jobError: null, // { error, message } for a failed detail load
@@ -800,6 +822,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       if (r.body && r.body.ok) {
         state.job = r.body.job || null;
         state.detailStatus = r.body.status || null;
+        state.detailStatusLabel = r.body.status_label || null;
         state.detailCancelled = !!r.body.cancelled;
         state.canRerunFromInputs = !!r.body.can_rerun_from_inputs;
         if (state.job && state.job.job_version == null) state.job.job_version = 2;
@@ -810,6 +833,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         };
         state.job = null;
         state.detailStatus = null;
+        state.detailStatusLabel = null;
       }
       rerender();
     }).catch(function (err) {
@@ -877,8 +901,12 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     state.rerunPollTimer = setInterval(function () {
       getJson('/api/jobs/' + encodeURIComponent(jobId) + '/status').then(function (r) {
         if (!r.body || !r.body.ok) return;
-        state.detailStatus = r.body.status || state.detailStatus;
-        if (r.body.status === 'running') { rerender(); return; }
+        if (r.body.status === 'running') {
+          state.detailStatus = 'running';
+          state.detailStatusLabel = null;
+          rerender();
+          return;
+        }
         stopRerunPoll();
         if (r.body.status === 'complete') {
           state.rerunState = 'done';
@@ -1824,7 +1852,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       statusCell.setAttribute('data-label', 'Status');
       statusCell.appendChild(textEl('span',
         'badge status-badge st-' + (entry.status || 'unknown'),
-        statusText(entry.status, entry.cancelled)));
+        statusText(entry.status, entry.cancelled, entry.status_label)));
       row.appendChild(statusCell);
       // Plan summary as two lines: the tools line, then the facts
       // line — not one run-on sentence.
@@ -1897,7 +1925,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     var job = state.job;
     if (!job) {
       root.appendChild(el('h3', '', 'Job — ' + id));
-      root.appendChild(textEl('p', '', 'Status: ' + statusText(state.detailStatus, state.detailCancelled)));
+      root.appendChild(textEl('p', '', 'Status: ' + statusText(state.detailStatus, state.detailCancelled, state.detailStatusLabel)));
       if (state.detailStatus === 'interrupted' && state.canRerunFromInputs) {
         root.appendChild(textEl('p', '',
           'This run was interrupted before it wrote a job, but its inputs ' +
@@ -1935,7 +1963,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       ' · status '));
     metaLine.appendChild(textEl('span',
       'badge status-badge st-' + (state.detailStatus || 'unknown'),
-      statusText(state.detailStatus, state.detailCancelled)));
+      statusText(state.detailStatus, state.detailCancelled, state.detailStatusLabel)));
     root.appendChild(metaLine);
     var idLine = el('p', 'jobs-hint', '');
     idLine.appendChild(document.createTextNode('Job id: ' + (job.job_id || id)));
@@ -2607,6 +2635,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     state.job = null;
     state.jobError = null;
     state.detailStatus = null;
+    state.detailStatusLabel = null;
     state.detailCancelled = false;
     state.canRerunFromInputs = false;
     state.rerunState = null;

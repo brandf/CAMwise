@@ -112,6 +112,7 @@ import {
   designHandoffStatus, type DesignHandoffRecord,
   type DesignHandoffStatusName,
 } from "./design_handoff.ts";
+import { deriveJobStatus, type JobStatus } from "./job_status.ts";
 
 /** Protocol revisions this server speaks, newest first.
  * Negotiation: echo the client's version when supported,
@@ -158,6 +159,11 @@ export interface ReadJobSummary {
     validation: boolean;
   };
   gcode: { count: number; files: string[]; all_verified: boolean };
+  /** Truthful stage status (v429jobstatus): planned /
+   * toolpaths / sim_verified / gcode_unverified / complete
+   * (only with verified G-code) / failed / no_plan, with the
+   * plain label the Jobs badge renders. */
+  job_status: JobStatus;
   flags: string[];
   cut_order: string[];
   outputs: number;
@@ -237,6 +243,7 @@ export function summarizeJob(
       files: gcode.map((stamp) => stamp.file),
       all_verified: gcode.length > 0 && gcode.every((stamp) => stamp.verified),
     },
+    job_status: deriveJobStatus(job),
     flags: job.flags ?? [],
     cut_order: job.cut_order ?? [],
     outputs: job.outputs?.length ?? 0,

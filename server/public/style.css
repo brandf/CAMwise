@@ -258,6 +258,12 @@ table.clamps-table td:last-child { white-space: nowrap; }
 .status-badge.st-failed { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
 .status-badge.st-interrupted { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
 .status-badge.st-invalid { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+/* Stage statuses (v429jobstatus): in-progress stages read
+ * neutral/accent, never success-green; unverified G-code
+ * warns loud. Only st-complete is green. */
+.status-badge.st-planned, .status-badge.st-no_plan { background: var(--surface-muted); color: var(--muted); border-color: var(--border); }
+.status-badge.st-toolpaths, .status-badge.st-sim_verified { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); }
+.status-badge.st-gcode_unverified { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
 
 /* ---- Plan cards (job prep + jobs detail share the shape) ---- */
 .plan-card {

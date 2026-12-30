@@ -189,7 +189,11 @@ async function waitRunComplete(notId: string | null, timeoutMs = 240000): Promis
     })()`).catch((e) => ({ job: null, status: `eval-error: ${e.message}` }));
     last = JSON.stringify(seen);
     if (seen.job && seen.job !== notId &&
-        /complete/i.test(seen.status ?? "") &&
+        // v429jobstatus: a finished PLAN run reads its stage
+        // ("Planned — no toolpaths yet"), never bare Complete.
+        // Planned only: "Run complete" is the pre-loadJob
+        // transient and must not satisfy the wait.
+        /planned/i.test(seen.status ?? "") &&
         existsSync(join(JOBS, seen.job, "job.json"))) {
       return seen.job;
     }
@@ -506,12 +510,20 @@ describe("page navigation/automation tools (V5.6)", () => {
       const agentSummary = jobSummary(agentJobId);
 
       // Page state as facts after the agent-driven plan.
-      const state = await probeCall("state-after-plan",
-        { name: "pageState", arguments: {} });
+      // The heartbeat harvests the status line on its poll,
+      // so it can lag the DOM label by one poll — retry the
+      // probe until it carries the stage label.
+      let state: any = null;
+      for (let i = 0; i < 20; i++) {
+        state = await probeCall(`state-after-plan-${i}`,
+          { name: "pageState", arguments: {} });
+        if (/planned/i.test(state.structured?.state?.status ?? "")) break;
+        await sleep(500);
+      }
       expect(state.ok).toBe(true);
       expect(state.structured.state.tab).toBe("job-prep");
       expect(state.structured.state.job_id).toBe(agentJobId);
-      expect(state.structured.state.status).toMatch(/complete/i);
+      expect(state.structured.state.status).toMatch(/planned/i);
 
       // Manual equivalent: expand the form, set the same
       // fields by hand, click Run.

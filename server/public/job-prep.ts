@@ -280,6 +280,15 @@ interface JobPrepState {
   jobId: string | null;
   loadSeq: number;
   status: string | null;
+  // Job stage status/label from GET /api/jobs/:id
+  // (v429jobstatus): planned/toolpaths/sim_verified/
+  // gcode_unverified/complete/failed/no_plan. `status`
+  // stays the RUN progress (running/complete/failed/
+  // interrupted); the label is what the status line shows
+  // once the job is loaded, so a planned job never reads
+  // bare "Complete" here either.
+  jobStatus: string | null;
+  jobStatusLabel: string | null;
   cancelled: boolean;
   job: UiJob | null;
   jobError: ApiError | null;
@@ -714,6 +723,8 @@ interface LoadOptions {
     loadSeq: 0, // increments per loadJob call — a load's late
     // response is dropped when a newer load has started (see loadJob).
     status: null, // running | complete | failed | interrupted | null
+    jobStatus: null,
+    jobStatusLabel: null,
     cancelled: false,
     job: null, // job object from GET /api/jobs/:id (or the status poll)
     jobError: null, // { error, message } for a failed run
@@ -799,6 +810,8 @@ interface LoadOptions {
   function resetAfterFailedRestore() {
     state.jobId = null;
     state.status = null;
+    state.jobStatus = null;
+    state.jobStatusLabel = null;
     state.job = null;
     state.jobError = null;
     state.progress = [];
@@ -1058,6 +1071,8 @@ interface LoadOptions {
     rememberLastJob(jobId);
     deepLinkJob(jobId);
     state.status = 'running';
+    state.jobStatus = null;
+    state.jobStatusLabel = null;
     state.cancelled = false;
     state.job = null;
     state.jobError = null;
@@ -1095,6 +1110,13 @@ interface LoadOptions {
 
     function onTerminal(status: string, job: UiJob | null, error: ApiError | null): void {
       stopFollowing();
+      // A stage status (planned/toolpaths/...) means the run
+      // that produced the job finished — terminal success for
+      // progress purposes; loadJob then sets the stage label.
+      if (status !== 'complete' && status !== 'failed' &&
+          status !== 'interrupted' && status !== 'running') {
+        status = 'complete';
+      }
       state.status = status;
       // Freeze the elapsed readout at the moment the run ends.
       if (!state.finishedAt) state.finishedAt = Date.now();
@@ -1191,7 +1213,23 @@ interface LoadOptions {
         if (seq !== state.loadSeq) return;
         if (r.body && r.body.ok) {
           state.job = r.body.job || null;
-          state.status = r.body.status || state.status;
+          state.jobStatus = r.body.stage_status || r.body.status || null;
+          state.jobStatusLabel = r.body.status_label || r.body.stage_label || null;
+          // Run progress vs job stage (v429jobstatus): a job
+          // on disk at any stage means its producing run
+          // finished; only failed/interrupted/running headline
+          // statuses keep their run meaning. The status line
+          // shows the stage label, never bare "Complete" for
+          // a planned job.
+          if (r.body.status === 'failed' ||
+              r.body.status === 'interrupted' ||
+              r.body.status === 'running') {
+            state.status = r.body.status;
+          } else if (state.job) {
+            state.status = 'complete';
+          } else {
+            state.status = r.body.status || state.status;
+          }
           state.cancelled = !!r.body.cancelled;
           rememberLastJob(jobId);
           // The opened job's own recorded options become the
@@ -1421,7 +1459,12 @@ interface LoadOptions {
 
   function statusText(): string {
     if (state.status === 'running') return 'Running…';
-    if (state.status === 'complete') return 'Complete';
+    if (state.status === 'complete') {
+      // The job's stage label once loaded ("Planned — no
+      // toolpaths yet"); before that, the run itself is what
+      // completed — say so, never bare "Complete".
+      return state.jobStatusLabel || 'Run complete';
+    }
     if (state.status === 'failed') return 'Failed';
     if (state.status === 'interrupted') return 'Interrupted' + (state.cancelled ? ' (cancelled)' : '');
     return 'Idle';
@@ -2784,7 +2827,8 @@ interface LoadOptions {
           return;
         }
         toolpathsRunning = false;
-        if (st === 'complete') {
+        if (st === 'complete' || st === 'toolpaths' ||
+            st === 'sim_verified' || st === 'gcode_unverified') {
           state.toolpathsError = null;
           // The toolpaths are new: the cached 3D view shows the
           // OLD moves, so it is destroyed and the reload mounts
@@ -2925,7 +2969,7 @@ interface LoadOptions {
           return;
         }
         gcodeRunning = false;
-        if (st === 'complete') {
+        if (st === 'complete' || st === 'gcode_unverified') {
           state.gcodeError = null;
           // The ! only asserts the type — the value read is unchanged.
           loadJob(state.jobId!);
@@ -3621,6 +3665,8 @@ interface LoadOptions {
       destroyView3d();
       state.jobId = opts.jobId;
       state.status = null;
+      state.jobStatus = null;
+      state.jobStatusLabel = null;
       state.job = null;
       state.jobError = null;
       state.progress = [];
@@ -3683,6 +3729,8 @@ interface LoadOptions {
     destroyView3d();
     state.jobId = jobId;
     state.status = null;
+    state.jobStatus = null;
+    state.jobStatusLabel = null;
     state.job = null;
     state.jobError = null;
     state.progress = [];

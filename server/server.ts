@@ -26,8 +26,10 @@
  * verdict.
  *
  * Jobs live under <MLDXF_HOME>/jobs/, one dir per job id. On
- * startup the server re-scans: a dir with job.json or manifest.json
- * is complete (read-only display); a dir with NEITHER is
+ * startup the server re-scans: a dir with job.json lists at
+ * its derived stage status (planned / toolpaths /
+ * sim-verified / G-code unverified / complete only with
+ * verified G-code — lib/app/job_status.ts); a dir with NEITHER is
  * interrupted and re-runnable from its inputs (scope §8 Q2). The
  * server never writes into a job dir except by invoking the CLI,
  * and never edits job.json (§8 Q5). Run state lives in memory plus
@@ -131,6 +133,9 @@ import {
   designHandoffStatus, sendDesignToJobPrep,
 } from "../lib/app/design_handoff.ts";
 import { CamwiseError } from "../lib/model/index.ts";
+// Truthful job stage status (v429jobstatus): derived from
+// job.json stage stamps, never "complete" for a planned job.
+import { deriveJobStatus } from "../lib/app/job_status.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
 import { ensureView3dBundle } from "../lib/app/view_build.ts";
@@ -776,7 +781,8 @@ async function readJobFile(dir: string): Promise<{
 }
 
 /** Disk scan of the jobs root (scope §5.1 / §8 Q2). A dir with
- * job.json is complete; a dir with NEITHER is
+ * job.json lists at its derived stage status
+ * (headlineJobStatus); a dir with NEITHER is
  * interrupted. In-memory runs (started by this server process)
  * override the disk rule while they are live. A run the server
  * accepted but whose dir does not exist yet — killed during the
@@ -795,6 +801,64 @@ function retainedIsOurs(retained: RetainedInputs | undefined): boolean {
   return !!retained && retained.home === HOME;
 }
 
+/** Headline status for a readable job (v429jobstatus): the
+ * stage derivation from job.json, so undo (restoring an
+ * earlier job.json) moves it back and a finished PLAN run
+ * never reads Complete. A failed/interrupted last run
+ * headlines only while the disk stage has not reached a
+ * terminal truth (complete / G-code unverified / failed
+ * verification) — after that the disk stamps are the truth
+ * and a stale run record must not stick. */
+function headlineJobStatus(job: any, inMemory?: JobRun): {
+  status: string; status_label: string;
+  stage_status: string; stage_label: string;
+} {
+  const stage = deriveJobStatus(job);
+  const terminal =
+    stage.status === "complete" ||
+    stage.status === "gcode_unverified" ||
+    stage.status === "failed";
+  if (!terminal && inMemory &&
+      (inMemory.status === "failed" || inMemory.status === "interrupted")) {
+    return {
+      status: inMemory.status,
+      status_label: inMemory.status === "failed"
+        ? "Failed — last run failed"
+        : "Interrupted" + (inMemory.cancelled ? " (cancelled)" : ""),
+      stage_status: stage.status,
+      stage_label: stage.label,
+    };
+  }
+  return {
+    status: stage.status,
+    status_label: stage.label,
+    stage_status: stage.status,
+    stage_label: stage.label,
+  };
+}
+
+/** Headline for a run with no readable job behind it: a
+ * finished run that left no job object/file is interrupted,
+ * never "complete". */
+function runHeadline(run: JobRun): { status: string; status_label: string } {
+  if (run.status === "complete") {
+    return run.job
+      ? headlineJobStatus(run.job, undefined)
+      : { status: "interrupted", status_label: "Interrupted — no job file" };
+  }
+  return {
+    status: run.status,
+    status_label: RUN_STATUS_LABELS[run.status] ?? run.status,
+  };
+}
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  running: "Running…",
+  failed: "Failed",
+  interrupted: "Interrupted",
+  invalid: "Invalid (job file unreadable)",
+};
+
 async function scanJobs(): Promise<any[]> {
   const names = (await readdirSafe(JOBS_ROOT)).sort().reverse();
   const out: any[] = [];
@@ -809,6 +873,7 @@ async function scanJobs(): Promise<any[]> {
         id: name,
         created: inMemory.startedAt,
         status: "running",
+        status_label: RUN_STATUS_LABELS.running,
         summary: inMemory.job ? planSummaryFromJob(inMemory.job) : null,
       });
       continue;
@@ -828,6 +893,7 @@ async function scanJobs(): Promise<any[]> {
           id: name,
           created: job.created_at ?? (await dirMtime(dir)),
           status: "invalid",
+          status_label: RUN_STATUS_LABELS.invalid,
           error: "job_invalid",
           summary: null,
         });
@@ -838,7 +904,8 @@ async function scanJobs(): Promise<any[]> {
         created:
           job.created_at ??
           (await dirMtime(dir)),
-        status: inMemory?.status ?? "complete",
+        ...headlineJobStatus(job, inMemory),
+        cancelled: inMemory?.cancelled ?? false,
         job_version: job.job_version ?? 2,
         summary,
       });
@@ -847,6 +914,7 @@ async function scanJobs(): Promise<any[]> {
         id: name,
         created: await dirMtime(dir),
         status: "invalid",
+        status_label: RUN_STATUS_LABELS.invalid,
         error: "job_invalid",
         summary: null,
       });
@@ -854,7 +922,12 @@ async function scanJobs(): Promise<any[]> {
       out.push({
         id: name,
         created: await dirMtime(dir),
-        status: inMemory?.status ?? "interrupted",
+        ...(inMemory
+          ? runHeadline(inMemory)
+          : {
+              status: "interrupted",
+              status_label: RUN_STATUS_LABELS.interrupted,
+            }),
         cancelled: inMemory?.cancelled ?? false,
         can_rerun_from_inputs: retainedIsOurs(retainedIndex[name]),
         summary: null,
@@ -873,6 +946,7 @@ async function scanJobs(): Promise<any[]> {
       id,
       created: retained.startedAt ?? new Date(0).toISOString(),
       status: "interrupted",
+      status_label: RUN_STATUS_LABELS.interrupted,
       cancelled: false,
       can_rerun_from_inputs: true,
       summary: null,
@@ -886,10 +960,14 @@ async function scanJobs(): Promise<any[]> {
   // CLI removed, e.g. --mode check or a failed run.)
   for (const run of runs.values()) {
     if (seen.has(run.id)) continue;
+    // A finished run with no dir (e.g. --mode check): the
+    // job it produced still lists at its stage status, not
+    // the run's "complete".
+    const headline = runHeadline(run);
     out.push({
       id: run.id,
       created: run.startedAt,
-      status: run.status,
+      ...headline,
       cancelled: run.cancelled,
       can_rerun_from_inputs: retainedIsOurs(retainedIndex[run.id]),
       summary: run.job ? planSummaryFromJob(run.job) : null,
@@ -1800,19 +1878,22 @@ async function handleGetJob(id: string): Promise<Response> {
     // the CLI cleaned up): answer from the in-memory record. A
     // retained run with no dir at all (killed before the CLI
     // created the outdir): interrupted, re-runnable from inputs.
-    if (run)
+    if (run) {
+      const headline = runHeadline(run);
       return jsonResponse({
         ok: true,
         job: run.job ?? null,
-        status: run.status,
+        ...headline,
         cancelled: run.cancelled,
         error: run.error ?? null,
       });
+    }
     if (retainedIndex[id])
       return jsonResponse({
         ok: true,
         job: null,
         status: "interrupted",
+        status_label: RUN_STATUS_LABELS.interrupted,
         cancelled: false,
         can_rerun_from_inputs: true,
       });
@@ -1826,10 +1907,18 @@ async function handleGetJob(id: string): Promise<Response> {
       body.error === "job_not_found" ? 404 : 400,
     );
   const scanned = (await scanJobs()).find((j) => j.id === id);
+  const headline = scanned
+    ? {
+        status: scanned.status,
+        status_label: scanned.status_label,
+        stage_status: scanned.stage_status,
+        stage_label: scanned.stage_label,
+      }
+    : headlineJobStatus(body.job, run);
   return jsonResponse({
     ok: true,
     job: body.job,
-    status: scanned?.status ?? run?.status ?? "complete",
+    ...headline,
     cancelled: run?.cancelled ?? false,
     can_rerun_from_inputs:
       scanned?.status === "interrupted" && Boolean(retainedIndex[id]),
@@ -2101,6 +2190,9 @@ async function handleStatus(id: string): Promise<Response> {
       ok: true,
       id,
       status: scanned.status,
+      status_label: scanned.status_label ?? scanned.status,
+      stage_status: scanned.stage_status ?? scanned.status,
+      stage_label: scanned.stage_label ?? scanned.status_label ?? scanned.status,
       cancelled: scanned.cancelled ?? false,
       can_rerun_from_inputs: scanned.can_rerun_from_inputs ?? false,
       progress: [],
