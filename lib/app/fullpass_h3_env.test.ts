@@ -131,13 +131,83 @@ export const HEAVY_SUITES = [
   "lib/pipeline/fingerjoint_corner.test.ts",
   "lib/pipeline/tonguegroove_corner.test.ts",
   "lib/pipeline/rabbet_corner.test.ts",
+  // v430heavysuitej1 (full-pass J1, Dec 29 RED narrow
+  // timeout-only 770/773: inlay_multisheet 1 pass,
+  // kerf_bend 8 pass, waterline 11 pass, each rc=124
+  // twice, zero assertion failures). Solo census on
+  // base v4 a69a169c (TMPDIR=tmp-scratch, one suite
+  // per process sequentially, peak RSS sampled 2 s,
+  // sibling load present, load 0.5-4.8, avail mem
+  // 0.4-1.7 GB — "solo" = one heavy suite on lane):
+  // - waterline: detection 8/8 in 9.7 s; top e2e
+  //   386 s (3 sims: cmdSim verify + cmdGcode verify
+  //   + simVerifyEnvelope), bottom e2e 419 s, hostile
+  //   no-flip 2.8 s — 11 pass at 818 s, then hostile
+  //   record test (11 envelope sims, ~130 s each)
+  //   still in flight at kill 1085 s, peak 1592 MB.
+  //   No H3 GC afterEach. File total is genuinely
+  //   >2000 s of real sim work; no single test is
+  //   wrong — the file must chunk.
+  // - kerf_bend: 8 pass at 841 s, e2e never reached,
+  //   peak ~777 MB. Flown classify 0.5 s but refused/
+  //   default classify ~40 s each: default-off 44.8 s,
+  //   crib test (7 classify) 219.5 s, hostile classify
+  //   (13 cases) 516.7 s, controls 43.3 s. No GC
+  //   afterEach. Detection alone nearly fills the
+  //   900 s file budget before any e2e sim leg.
+  // - inlay_multisheet: multi-sheet e2e alone 935.6 s
+  //   (plan 15 s, female guides/toolpaths/gcode-verify
+  //   to 289 s, female envelope sim 421 s, plug leg
+  //   226 s, off plan), peak 1571 MB; flip e2e in
+  //   flight at 1000 s cap. GC afterEach present —
+  //   chunking is the missing discipline, not GC.
+  // Fix (M2): chunk each suite into per-leg files
+  // (shared fixture module in lib/app, assertions and
+  // pins unchanged, every leg preserved exactly once)
+  // + H3 GC afterEach in every chunk, so each file
+  // completes solo inside the 900 s per-file budget
+  // under moderate load. This leg is RED on base:
+  // chunk files do not exist and kerf/waterline lack
+  // the GC marker.
+  "lib/pipeline/waterline.test.ts",
+  "lib/pipeline/waterline_e2e_top.test.ts",
+  "lib/pipeline/waterline_e2e_bottom.test.ts",
+  "lib/pipeline/waterline_hostile_a.test.ts",
+  "lib/pipeline/waterline_hostile_b.test.ts",
+  "lib/pipeline/waterline_hostile_c.test.ts",
+  "lib/pipeline/waterline_hostile_d.test.ts",
+  "lib/pipeline/kerf_bend.test.ts",
+  "lib/pipeline/kerf_bend_crib.test.ts",
+  "lib/pipeline/kerf_bend_hostile_classify_a.test.ts",
+  "lib/pipeline/kerf_bend_hostile_classify_b.test.ts",
+  "lib/pipeline/kerf_bend_hostile_classify_c.test.ts",
+  "lib/pipeline/kerf_bend_controls.test.ts",
+  "lib/pipeline/kerf_bend_e2e_top.test.ts",
+  "lib/pipeline/kerf_bend_e2e_bottom.test.ts",
+  "lib/pipeline/kerf_bend_hostile_a.test.ts",
+  "lib/pipeline/kerf_bend_hostile_b.test.ts",
+  "lib/pipeline/kerf_bend_hostile_c.test.ts",
+  "lib/pipeline/kerf_bend_hostile_d.test.ts",
+  "lib/app/inlay_multisheet_female_gcode.test.ts",
+  "lib/app/inlay_multisheet_female_sim.test.ts",
+  "lib/app/inlay_multisheet_plug.test.ts",
+  "lib/app/inlay_multisheet_flip.test.ts",
+  "lib/app/inlay_multisheet_flip_sim.test.ts",
+  "lib/app/inlay_multisheet_seam.test.ts",
 ];
 
 describe("v428fullpassh3env heavy-suite discipline", () => {
   test("named heavy suites force GC between e2e legs", () => {
-    const missing = HEAVY_SUITES.filter(
-      (f) => !read(f).includes("fullpass_h3_env_gc"),
-    );
+    // A named chunk file that does not exist yet counts
+    // as missing (v430heavysuitej1 M1 RED leg), never a
+    // read throw masking which suites lack discipline.
+    const missing = HEAVY_SUITES.filter((f) => {
+      try {
+        return !read(f).includes("fullpass_h3_env_gc");
+      } catch {
+        return true;
+      }
+    });
     expect(missing).toEqual([]);
   });
 
