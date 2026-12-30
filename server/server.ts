@@ -984,7 +984,14 @@ async function handleAgentActivity(): Promise<Response> {
         version: a.client.version.slice(0, 64),
       },
       job_dir: a.job_dir?.slice(0, 512) ?? null,
+      // Human card fields (v429approvalcards): job name +
+      // argument values; the panel never renders the raw
+      // session UUID / full path in its primary view.
+      job_name: a.job_dir
+        ? a.job_dir.split(/[\\/]/).filter(Boolean).pop() ?? null
+        : null,
       argument_keys: a.argument_keys,
+      argument_values: a.argument_values,
       summary: a.summary?.slice(0, 512) ?? null,
       binding: a.binding,
       requested_at: a.requested_at,
@@ -994,6 +1001,7 @@ async function handleAgentActivity(): Promise<Response> {
       id: u.id,
       tool: u.tool.slice(0, 128),
       job_dir: u.job_dir.slice(0, 512),
+      job_name: u.job_dir.split(/[\\/]/).filter(Boolean).pop() ?? null,
       session_id: u.session_id.slice(0, 128),
       created_at: u.created_at,
     })),

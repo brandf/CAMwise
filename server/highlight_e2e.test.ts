@@ -303,7 +303,10 @@ describe(`highlight intents (V5.5)${SKIP}`, () => {
     expect(hostile.imgs).toBe(0);
     expect(hostile.xss).toBe(0);
     // Decorations in place on the anchored elements.
-    expect(await decoration("part/P01_P01")).toBe("show");
+    // Part shape carries the pocket problem highlight too
+    // (v429approvalcards) and problem outranks the part's
+    // own show intent on the shared shape.
+    expect(await decoration("part/P01_P01")).toBe("problem");
     expect(await decoration(POCKET_ANCHOR)).toBe("problem");
     expect(await decoration("clamp/test-tt-clamp@70,84")).toBe("changed");
     const layout = await evalJs(`(() => {

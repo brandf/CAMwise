@@ -248,7 +248,11 @@ export interface AgentPendingApproval {
   session_id: string;
   client: { name: string; version: string };
   job_dir: string | null;
+  /** Job basename for the human card (v429approvalcards). */
+  job_name?: string | null;
   argument_keys: string[];
+  /** Human key = value pairs (v429approvalcards). */
+  argument_values?: { key: string; value: string }[];
   /** Plain-words proposal (V5.6 page tools), null otherwise. */
   summary?: string | null;
   binding: string;
@@ -260,6 +264,7 @@ export interface AgentUndoable {
   id: string;
   tool: string;
   job_dir: string;
+  job_name?: string | null;
   session_id: string;
   created_at: string;
 }

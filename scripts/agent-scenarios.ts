@@ -932,7 +932,7 @@ async function main(argv: string[]): Promise<number> {
           try {
             card = await waitFor(
             `(() => { const tool = ${JSON.stringify(name)};
-              const marker = ${JSON.stringify(approveMarker)};
+              const marker = ${JSON.stringify(approveMarker.split('/').filter(Boolean).pop() ?? approveMarker)}; // card shows basename (v429approvalcards)
               for (const c of document.querySelectorAll('.agent-panel-approval')) {
                 if (c.textContent.includes(tool) &&
                     c.textContent.includes(marker)) {

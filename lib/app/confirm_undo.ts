@@ -100,6 +100,50 @@ function sha256(text: string | Buffer): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
+/** One argument as the human reads it on the approval card
+ * (v429approvalcards): key = value, paths as basenames
+ * (input.step, live-planned), long values truncated, the
+ * confirm flag itself omitted — never arg names only, never
+ * a full filesystem path in the primary view. */
+export interface ApprovalArgumentValue {
+  key: string;
+  value: string;
+}
+
+function humanValue(value: unknown): string {
+  if (typeof value === "string") {
+    const clean = value.replace(/[\u0000-\u001f\u007f]/g, "");
+    // Path-like strings read as their basename; a value with
+    // slashes that is not a path (a layer id) keeps its tail
+    // too — the card is for deciding, not for copying paths.
+    const tail = clean.split(/[\\/]/).filter(Boolean).pop() ?? clean;
+    const shown = clean.includes("/") || clean.includes("\\")
+      ? tail : clean;
+    return shown.length > 80 ? `${shown.slice(0, 77)}…` : shown;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 8).map(humanValue).join(", ");
+  }
+  if (value === null) return "null";
+  const json = JSON.stringify(value) ?? "";
+  return json.length > 80 ? `${json.slice(0, 77)}…` : json;
+}
+
+export function humanArgumentValues(
+  args: Record<string, unknown>,
+): ApprovalArgumentValue[] {
+  return Object.entries(args)
+    .filter(([k, v]) => k !== "confirm" && v !== undefined)
+    .slice(0, 8)
+    .map(([key, value]) => ({
+      key: key.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
+      value: humanValue(value),
+    }));
+}
+
 export interface ApprovalRequest {
   id: string;
   tool: string;
@@ -108,6 +152,8 @@ export interface ApprovalRequest {
   client: { name: string; version: string };
   job_dir: string | null;
   argument_keys: string[];
+  /** Human key = value pairs for the card (v429approvalcards). */
+  argument_values: ApprovalArgumentValue[];
   /** The exact proposal in plain words (V5.6 page tools:
    * "set material = ..." / "trigger plan on the page (...)"),
    * so the human approves an outcome they can read, not just
@@ -183,6 +229,20 @@ function asRequest(value: unknown): ApprovalRequest | null {
     job_dir: typeof r.job_dir === "string" ? r.job_dir : null,
     argument_keys: Array.isArray(r.argument_keys)
       ? r.argument_keys.filter((k): k is string => typeof k === "string").slice(0, 12)
+      : [],
+    argument_values: Array.isArray(r.argument_values)
+      ? r.argument_values
+          .filter((a): a is Record<string, unknown> =>
+            typeof a === "object" && a !== null &&
+            typeof (a as Record<string, unknown>).key === "string" &&
+            typeof (a as Record<string, unknown>).value === "string")
+          .slice(0, 8)
+          .map((a) => ({
+            key: (a.key as string)
+              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
+            value: (a.value as string)
+              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 96),
+          }))
       : [],
     summary: typeof r.summary === "string"
       ? r.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
@@ -316,6 +376,7 @@ export async function requestPanelApproval(input: {
     client: input.client,
     job_dir: input.jobDir,
     argument_keys: Object.keys(input.arguments).slice(0, 12),
+    argument_values: humanArgumentValues(input.arguments),
     summary: input.summary
       ? input.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
       : null,
@@ -501,7 +562,10 @@ export function finalizeUndo(id: string): void {
 }
 
 /** Undoable actions for the panel payload, newest first.
- * Read-only. */
+ * Read-only. A call that wrote nothing (failed before any
+ * write, or a no-op) is NOT offered: pre == post means there
+ * is nothing to undo (v429approvalcards — Dec 29 offered undo
+ * for a failed sendDesignToJobPrep that wrote nothing). */
 export function listUndoable(): UndoManifest[] {
   let names: string[];
   try {
@@ -512,7 +576,8 @@ export function listUndoable(): UndoManifest[] {
   const out: UndoManifest[] = [];
   for (const name of names) {
     const m = asManifest(readJson(manifestPath(name)));
-    if (m && m.post !== null && m.undone_at === null) out.push(m);
+    if (m && m.post !== null && m.undone_at === null &&
+        diffFiles(m.pre, m.post).length > 0) out.push(m);
   }
   return out.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }

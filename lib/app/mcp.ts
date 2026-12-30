@@ -925,15 +925,15 @@ async function callTool(
             : tool.name === "editDesignProgram"
               ? {
                   summary:
-                    `edit design program ${String(args.source)} ` +
+                    `edit design program ${String(args.source).split(/[\\/]/).filter(Boolean).pop() ?? String(args.source)} ` +
                     `(${typeof args.program === "string" ? args.program.length : 0} chars) — ` +
                     "commits only if brep-valid + cuttable; last-good preserved on refusal",
                 }
               : tool.name === "sendDesignToJobPrep"
                 ? {
                     summary:
-                      `send design ${String(args.source)} to Job Prep` +
-                      `${typeof args.out === "string" ? ` job ${args.out}` : ""} — ` +
+                      `send design ${String(args.source).split(/[\\/]/).filter(Boolean).pop() ?? String(args.source)} to Job Prep` +
+                      `${typeof args.out === "string" ? ` job ${args.out.split(/[\\/]/).filter(Boolean).pop() ?? args.out}` : ""} — ` +
                       "exports the verified STEP, plans the job from it, " +
                       "records program revision + STEP hash provenance; " +
                       "corrupt/unverified refused, no partial job",

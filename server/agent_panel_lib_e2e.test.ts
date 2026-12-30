@@ -233,7 +233,9 @@ async function mcpCall(
     try {
       card = await waitFor(
         `(() => { const tool = ${JSON.stringify(name)};
-          const marker = ${JSON.stringify(decision.marker)};
+          // Cards show job name/values, never full paths
+          // (v429approvalcards): match the marker basename.
+          const marker = ${JSON.stringify(decision.marker.split('/').filter(Boolean).pop() ?? decision.marker)};
           for (const c of document.querySelectorAll('.agent-panel-approval')) {
             if (c.textContent.includes(tool) &&
                 c.textContent.includes(marker)) {

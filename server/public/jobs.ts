@@ -1218,6 +1218,18 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       var cx = sx(e.x_mm + e.w_mm / 2);
       var cy = syTop(e.y_mm, e.d_mm) + e.d_mm / 2;
       var g = svgEl('g', { 'data-role': 'part-group' });
+      // Feature anchors of this part (v429approvalcards):
+      // stamped on the part shape so a pocket/drill/profile
+      // highlight marks the part in the 2D layout itself,
+      // not only the feature chip below the fold. Anchor ids
+      // mirror appendFeatureAnchors (<operation>/<layer>).
+      var featureAnchors: string[] = [];
+      (job.layers || []).forEach(function (entry) {
+        if (!entry || entry.part !== e.name || !entry.layer ||
+            !entry.operation) return;
+        var aid = entry.operation + '/' + entry.layer;
+        if (featureAnchors.indexOf(aid) < 0) featureAnchors.push(aid);
+      });
       var round = partIsRound(job, e);
       if (round) anyRound = true;
       var shape;
@@ -1258,6 +1270,10 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
           shape.setAttribute('transform',
             'rotate(' + (-e.rotate_z_deg) + ' ' + cx + ' ' + cy + ')');
         }
+      }
+      if (featureAnchors.length) {
+        shape.setAttribute('data-feature-anchors',
+          featureAnchors.join(' '));
       }
       g.appendChild(shape);
       var label = svgEl('text', {

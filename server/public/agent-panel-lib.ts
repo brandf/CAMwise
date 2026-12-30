@@ -55,7 +55,15 @@
  * (V5.11b): confirm-tier calls blocked on panel approval
  * render approve/deny cards, undoable agent actions render
  * undo rows; decisions POST to the server, which rendezvous
- * with the MCP process through the shared home. Never-tier
+ * with the MCP process through the shared home. Human cards
+ * (v429approvalcards): approvals pin sticky at the panel top
+ * (new card uncollapses + scrolls into view) and read tool +
+ * job name + argument VALUES + local-time expiry — no raw
+ * session UUID / full path / arg-names-only / ISO-UTC in the
+ * primary view; undo rows likewise, offered only when the
+ * call wrote state; a feature highlight marks its part shape
+ * in the 2D layout; an off-tab highlight target is a plain-
+ * language note, not a red raw-code error. Never-tier
  * is never offered. Not a click-driven operation tree.
  *
  * Sync: the panel polls the endpoint every ~2s (in-flight
@@ -118,8 +126,8 @@
  * part/clamp SVG hook, feature chip, or registry control
  * element). An anchor with no rendered element on this page
  * (e.g. control/view3d away from Job prep — 3D objects carry
- * no anchor yet) is named highlight_target_unsupported on
- * its card, never re-pointed at something else; orphaned
+ * no anchor yet) gets a plain-language not-marked-on-this-tab
+ * note on its card, never re-pointed at something else; orphaned
  * anchors render anchor_orphaned on their snapshot and
  * decorate nothing. Supersede is named on the replacing
  * card; the human dismisses from the card, clearing card +
@@ -487,7 +495,17 @@ const CamwiseAgentPanelLib = (() => {
       class: "agent-panel-highlights",
       "aria-label": "Agent highlights",
     });
-    aside.append(resize, header, highlightsSection, threadsSection, body);
+    // Approval section (v429approvalcards): pinned directly
+    // under the header, above highlights/threads/activity,
+    // sticky while the panel scrolls — a new approval card
+    // never lands below the fold under stacked undo rows.
+    const approvalsSection = el("section", {
+      id: "agent-panel-approvals",
+      class: "agent-panel-approvals",
+      "aria-label": "Pending approvals",
+    });
+    aside.append(resize, header, approvalsSection,
+      highlightsSection, threadsSection, body);
     for (const [name, value] of Object.entries(cfg.themeVars)) {
       aside.style.setProperty(name, value);
     }
@@ -555,6 +573,32 @@ const CamwiseAgentPanelLib = (() => {
     let actionError: string | null = null;
     let staleError: string | null = null;
     let lastSignature = "";
+    let approvalSignature = "";
+    const seenApprovalIds = new Set<string>();
+
+    /** Local clock time for card meta (v429approvalcards):
+     * "expires 2:11 PM", never ISO-UTC. Unparseable input
+     * falls back to the raw string (named, not hidden). */
+    function localTime(iso: string): string {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso
+        : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+    function localDateTime(iso: string): string {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? iso
+        : d.toLocaleString([], {
+            month: "short", day: "numeric",
+            hour: "numeric", minute: "2-digit",
+          });
+    }
+    /** Job display name: server job_name, else basename. */
+    function jobName(jobNameField: string | null | undefined,
+                     jobDir: string | null): string | null {
+      if (jobNameField) return jobNameField;
+      if (!jobDir) return null;
+      return jobDir.split(/[\\/]/).filter(Boolean).pop() ?? jobDir;
+    }
     const knownJobIds = new Set<string>();
     const goneJobIds = new Set<string>();
 
@@ -711,7 +755,7 @@ const CamwiseAgentPanelLib = (() => {
         }
         for (const m of t.messages) {
           card.appendChild(el("p", { class: "agent-panel-card-meta" },
-            `${m.author} · ${m.ts}`));
+            `${m.author} · ${localDateTime(m.ts)}`));
           card.appendChild(el("p", { class: "agent-panel-prose" }, m.body));
         }
         const ta = el("textarea", {
@@ -959,19 +1003,30 @@ const CamwiseAgentPanelLib = (() => {
     /** Elements a highlight decorates: every [data-anchor-id]
      * match inside this job's preview host, or for control
      * anchors the registry control element itself in the tab.
-     * Empty = no rendered element on this page (named
-     * highlight_target_unsupported on the card). */
+     * Empty = no rendered element on this page (plain
+     * not-marked note on the card). */
     function highlightTargets(h: AgentHighlight): Element[] {
       const main = anchorRoot;
       if (h.anchor_status === "orphaned") return [];
       const quoted = h.anchor.id.split("\\").join("\\\\")
         .split('"').join('\\"');
-      const anchored = [...main.querySelectorAll(
-        `[data-anchor-id="${quoted}"]`)].filter((node) => {
+      const inJob = (node: Element) => {
         const host = node.closest("[data-job-id]");
         return host && host.getAttribute("data-job-id") === highlightJobId;
-      });
-      if (anchored.length) return anchored;
+      };
+      const anchored = [...main.querySelectorAll(
+        `[data-anchor-id="${quoted}"]`)].filter(inJob);
+      // Feature highlights also mark the part shape in the
+      // 2D layout (v429approvalcards): jobs.ts stamps each
+      // part shape with its layers' anchor ids
+      // (data-feature-anchors), so a pocket highlight is
+      // visible on the layout itself, not only on the chip
+      // below the fold.
+      const shapes = [...main.querySelectorAll(
+        `[data-feature-anchors~="${quoted}"]`)].filter(inJob);
+      const all = [...anchored, ...shapes.filter(
+        (n) => !anchored.includes(n))];
+      if (all.length) return all;
       if (h.anchor.kind === "control") {
         const role = h.anchor.data_role.split("\\").join("\\\\")
           .split('"').join('\\"');
@@ -994,7 +1049,15 @@ const CamwiseAgentPanelLib = (() => {
           "agent-highlight-show", "agent-highlight-problem",
           "agent-highlight-changed", "agent-highlight-suggest");
       }
-      for (const h of highlights) {
+      // Intent priority: when a part highlight and a feature
+      // highlight on that part both mark the shape, the more
+      // urgent intent wins the decoration (problem last).
+      const priority: Record<string, number> = {
+        show: 0, suggest: 1, changed: 2, problem: 3,
+      };
+      const ordered = [...highlights].sort(
+        (a, b) => (priority[a.intent] ?? 0) - (priority[b.intent] ?? 0));
+      for (const h of ordered) {
         if (h.status !== "active") continue;
         const targets = highlightTargets(h);
         if (!targets.length && h.anchor_status !== "orphaned") {
@@ -1071,7 +1134,7 @@ const CamwiseAgentPanelLib = (() => {
             h.message));
         }
         card.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `${h.author} · ${h.created_at}`));
+          `${h.author} · ${localDateTime(h.created_at)}`));
         if (h.supersedes) {
           card.appendChild(el("p", { class: "agent-panel-card-meta" },
             `supersedes ${h.supersedes}`));
@@ -1082,10 +1145,14 @@ const CamwiseAgentPanelLib = (() => {
             "this job — the highlight stays on its original " +
             "anchor, never re-pointed."));
         } else if (unsupported.has(h.id)) {
-          card.appendChild(el("p", { class: "agent-panel-error" },
-            `highlight_target_unsupported: no element for ` +
-            `${h.anchor.id} on this page — shown here, ` +
-            "never re-pointed."));
+          // Benign state, plain language (v429approvalcards):
+          // the target simply is not rendered on this tab.
+          // Not a red raw-code error persisting across tabs;
+          // Dismiss below clears it.
+          card.appendChild(el("p", { class: "agent-panel-note" },
+            `Not marked on this tab — ${h.anchor.id} will be ` +
+            "marked where it appears (open the job layout). " +
+            "Shown here only, never re-pointed."));
         }
         const actions = el("div", { class: "agent-panel-actions" });
         const dismiss = el("button",
@@ -1216,6 +1283,68 @@ const CamwiseAgentPanelLib = (() => {
       return card;
     }
 
+    /** Pinned approval cards (v429approvalcards): own
+     * section at the panel top; a NEW card uncollapses the
+     * panel and scrolls into view. Human values only. */
+    function renderApprovals(): void {
+      const signature = JSON.stringify(pendingApprovals);
+      if (signature === approvalSignature) return;
+      approvalSignature = signature;
+      approvalsSection.replaceChildren();
+      let firstNew: HTMLElement | null = null;
+      for (const a of pendingApprovals) {
+        const card = el("section", {
+          class: "agent-panel-approval",
+          "data-approval-id": a.id,
+        });
+        card.appendChild(el("p", { class: "agent-panel-approval-head" },
+          `Approve ${a.tool}? (${a.tier}-tier)`));
+        const name = jobName(a.job_name, a.job_dir);
+        if (name) {
+          card.appendChild(el("p",
+            { class: "agent-panel-approval-job" }, `Job: ${name}`));
+        }
+        if (a.summary) {
+          card.appendChild(el("p",
+            { class: "agent-panel-approval-summary" }, a.summary));
+        }
+        for (const arg of a.argument_values ?? []) {
+          card.appendChild(el("p",
+            { class: "agent-panel-approval-arg" },
+            `${arg.key} = ${arg.value}`));
+        }
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `${a.client.name} · expires ${localTime(a.expires_at)}`));
+        const actions = el("div", { class: "agent-panel-actions" });
+        const approve = el("button",
+          { type: "button", "data-action": "approve" }, "Approve");
+        const deny = el("button",
+          { type: "button", "data-action": "deny" }, "Deny");
+        approve.addEventListener("click", () => void decide(a, "approve"));
+        deny.addEventListener("click", () => void decide(a, "deny"));
+        actions.append(approve, deny);
+        card.appendChild(actions);
+        approvalsSection.appendChild(card);
+        if (!seenApprovalIds.has(a.id)) {
+          seenApprovalIds.add(a.id);
+          firstNew ??= card;
+        }
+      }
+      for (const id of [...seenApprovalIds]) {
+        if (!pendingApprovals.some((a) => a.id === id)) {
+          seenApprovalIds.delete(id);
+        }
+      }
+      if (firstNew) {
+        if (state.collapsed) {
+          state.collapsed = false;
+          apply();
+          saveChrome(storageKey, state);
+        }
+        firstNew.scrollIntoView({ block: "nearest" });
+      }
+    }
+
     function render(): void {
       const gone = [...goneJobIds].sort();
       const signature = JSON.stringify({
@@ -1236,41 +1365,15 @@ const CamwiseAgentPanelLib = (() => {
           { class: "agent-panel-error agent-panel-action-error" },
           actionError));
       }
-      for (const a of pendingApprovals) {
-        const card = el("section", {
-          class: "agent-panel-approval",
-          "data-approval-id": a.id,
-        });
-        card.appendChild(el("p", { class: "agent-panel-approval-head" },
-          `Approve ${a.tool}? (${a.tier}-tier)`));
-        if (a.summary) {
-          card.appendChild(el("p",
-            { class: "agent-panel-approval-summary" }, a.summary));
-        }
-        card.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `${a.session_id} (${a.client.name} ${a.client.version})` +
-          (a.job_dir ? ` · ${a.job_dir}` : "") +
-          (a.argument_keys.length
-            ? ` · args: ${a.argument_keys.join(", ")}` : "") +
-          ` · expires ${a.expires_at}`));
-        const actions = el("div", { class: "agent-panel-actions" });
-        const approve = el("button",
-          { type: "button", "data-action": "approve" }, "Approve");
-        const deny = el("button",
-          { type: "button", "data-action": "deny" }, "Deny");
-        approve.addEventListener("click", () => void decide(a, "approve"));
-        deny.addEventListener("click", () => void decide(a, "deny"));
-        actions.append(approve, deny);
-        card.appendChild(actions);
-        body.appendChild(card);
-      }
+      renderApprovals();
       for (const u of undoable) {
         const row = el("section", {
           class: "agent-panel-undo",
           "data-undo-id": u.id,
         });
         row.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `Undo ${u.tool} · ${u.job_dir} · ${u.created_at}`));
+          `Undo ${u.tool} · ${jobName(u.job_name, u.job_dir) ?? ""} · ` +
+          localDateTime(u.created_at)));
         const actions = el("div", { class: "agent-panel-actions" });
         const undo = el("button",
           { type: "button", "data-action": "undo" }, "Undo");
