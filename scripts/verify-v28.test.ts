@@ -440,7 +440,11 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(mine).toEqual([WH_JOB_ID, CLI_JOB_ID, NONJOB_ID]);
       const cliEntry = byId[CLI_JOB_ID] ?? {};
       expect(cliEntry.job_version).toBe(2);
-      expect(cliEntry.status).toBe("complete");
+      // v431stalepinsweep re-pin: v429jobstatus derives status
+      // from stage stamps; this fixture is plan-only at list
+      // time (toolpaths/gcode come in test 9), so "planned",
+      // never "complete" (that needs verified G-code).
+      expect(cliEntry.status).toBe("planned");
       const plan = (cliEntry.summary ?? {}).plan ?? {};
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);

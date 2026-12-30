@@ -30,8 +30,11 @@
 //     every leg's bun timeout is TEST_TIMEOUT_MS. No bare
 //     90000/120000 timeout literals remain.
 //   - waitApproval(tool, jobDir) matches the card for THIS
-//     leg's job dir (the card meta names job_dir), never a
-//     stale card from a previous leg.
+//     leg's job, never a stale card from a previous leg.
+//     v431stalepinsweep re-pin: v429approvalcards humanized
+//     cards (job NAME + argument values, never the full
+//     path), so the matcher derives jobName from jobDir's
+//     basename and matches tool + jobName in the card text.
 //   - A beforeEach health-check restarts a dead server/panel
 //     by name (agent_confirm_undo_e2e_server_restarted) so one
 //     leg's death cannot cascade ECONNREFUSED into the next.
@@ -79,10 +82,21 @@ describe("confirm_undo e2e timeout budgets (v428confirmundoflake)", () => {
     expect(SRC.includes('"120000"'), "no bare 120000").toBe(false);
   });
 
-  test("approval card matched by this leg's job dir, not first card", () => {
+  test("approval card matched by this leg's job name, not first card", () => {
     contains("async function waitApproval(tool: string, jobDir: string)");
-    // The in-page matcher checks the card text for the job dir.
-    contains("c.textContent.includes(jobDir)");
+    // v429approvalcards: cards show the job name, never the
+    // full path — the matcher derives the basename from
+    // jobDir and checks tool + jobName in the card text.
+    contains('const jobName = jobDir.split("/").pop()!;');
+    contains(
+      "c.textContent.includes(tool) && c.textContent.includes(jobName)",
+    );
+    // The full-path matcher must not come back: cards no
+    // longer carry the path, so it would never match.
+    expect(
+      SRC.includes("c.textContent.includes(jobDir)"),
+      "no full-path card matcher",
+    ).toBe(false);
     // Every leg that waits passes its own jobDir.
     expect(SRC.split('waitApproval("guides", jobDir)').length - 1)
       .toBeGreaterThanOrEqual(4);

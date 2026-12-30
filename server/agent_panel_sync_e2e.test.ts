@@ -263,8 +263,12 @@ describe("agent panel sync (V5.3b)", () => {
         "readJob tool-result card via polling",
       );
       expect(card.seq).toBe("1");
-      expect(card.text).toContain("readJob");
-      expect(card.text).toContain("ok");
+      // v431stalepinsweep re-pin: v429paneloutcome humanized
+      // activity cards — head reads "#1 readJob — done"
+      // (outcomeWord ok -> done), not the raw "ok". Assert
+      // the done-state head exactly, not substring luck.
+      expect(card.text).toContain("#1 readJob — done");
+      expect(card.text).not.toContain("readJob — ok");
 
       const { status, body } = await getJson("/api/agent/activity");
       expect(status).toBe(200);

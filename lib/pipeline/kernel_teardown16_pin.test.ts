@@ -138,6 +138,23 @@
 // SIBLING_THREE or LOCAL_FINALLY form. Census leg stays
 // RED +25 in M1 as the failing leg for M2.
 //
+//
+// v431stalepinsweep census adjudication (Dec 30 full-pass
+// K1, base 1b286d3a): census RED +23 unclassified, all from
+// v430heavysuitej1 chunking waterline/kerf_bend/
+// inlay_multisheet per leg (originals stay classified).
+// Per-file teardown verified first-hand, no blanket-add:
+// the 11 kerf_bend_* + 6 waterline_* chunks carry tracked
+// teardown from birth (kernel_teardown import,
+// teardown.dispose(kernel) in afterAll, exactly 1
+// teardown.track site at the shared classify helper, no
+// bare/guarded dispose) — classified TRACKED at min 1.
+// The 6 inlay_multisheet_* chunks keep the parent suite's
+// local-finally form (local const kernel, sync try/finally,
+// single dispose, no await in between) — classified
+// LOCAL_FINALLY. All 23 chunks carry the J1 H3 GC
+// afterEach (Bun.gc(true)); the leg below pins that too.
+//
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -342,6 +359,26 @@ const TRACKED: Record<string, number> = {
   // teardown from birth at the shared classify
   // helper's classifyStep(kernel, ...).
   "lib/pipeline/plunge_roughing.test.ts": 1,
+  // v431stalepinsweep (J1 chunks, header measurement):
+  // kerf_bend_* + waterline_* tracked teardown from birth,
+  // 1 track site each at the shared classify helper.
+  "lib/pipeline/kerf_bend_controls.test.ts": 1,
+  "lib/pipeline/kerf_bend_crib.test.ts": 1,
+  "lib/pipeline/kerf_bend_e2e_bottom.test.ts": 1,
+  "lib/pipeline/kerf_bend_e2e_top.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_a.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_b.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_c.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_classify_a.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_classify_b.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_classify_c.test.ts": 1,
+  "lib/pipeline/kerf_bend_hostile_d.test.ts": 1,
+  "lib/pipeline/waterline_e2e_bottom.test.ts": 1,
+  "lib/pipeline/waterline_e2e_top.test.ts": 1,
+  "lib/pipeline/waterline_hostile_a.test.ts": 1,
+  "lib/pipeline/waterline_hostile_b.test.ts": 1,
+  "lib/pipeline/waterline_hostile_c.test.ts": 1,
+  "lib/pipeline/waterline_hostile_d.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the
@@ -352,6 +389,14 @@ const TRACKED: Record<string, number> = {
 const LOCAL_FINALLY = [
   "lib/app/inlay_multipart.test.ts",
   "lib/app/inlay_multisheet.test.ts",
+  // v431stalepinsweep: J1 inlay_multisheet chunks keep the
+  // parent suite's local-finally form (header measurement).
+  "lib/app/inlay_multisheet_female_gcode.test.ts",
+  "lib/app/inlay_multisheet_female_sim.test.ts",
+  "lib/app/inlay_multisheet_flip.test.ts",
+  "lib/app/inlay_multisheet_flip_sim.test.ts",
+  "lib/app/inlay_multisheet_plug.test.ts",
+  "lib/app/inlay_multisheet_seam.test.ts",
   "lib/app/inlay_plugnest.test.ts",
   "lib/pipeline/finish_boundary_raster.test.ts",
   "lib/pipeline/finish_constant_scallop.test.ts",
@@ -429,6 +474,28 @@ describe("dispose-after-leg-timeout: kernel suites classified tracked / sibling 
       // reopens the masking class and must reclassify into
       // tracked teardown.
       expect(seg.includes("await")).toBe(false);
+    }
+  });
+
+  test("J1 chunk suites keep the H3 GC afterEach", () => {
+    // v431stalepinsweep: the 23 v430heavysuitej1 chunks
+    // (6 inlay_multisheet_* local-finally above, 11
+    // kerf_bend_* + 6 waterline_* tracked above) each carry
+    // the H3 GC afterEach that keeps chunk peak memory
+    // bounded; dropping it reopens the heavy-suite OOM
+    // shape J1 chunked against.
+    const chunks = [
+      ...LOCAL_FINALLY.filter((r) =>
+        r.includes("inlay_multisheet_")),
+      ...Object.keys(TRACKED).filter((r) =>
+        r.includes("kerf_bend_") || r.includes("waterline_")),
+    ];
+    expect(chunks.length).toBe(23);
+    for (const rel of chunks) {
+      const src = readFileSync(join(REPO, rel), "utf8");
+      expect(
+        src.includes("afterEach(() => { Bun.gc(true); });"),
+      ).toBe(true);
     }
   });
 });
