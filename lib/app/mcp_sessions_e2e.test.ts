@@ -34,7 +34,8 @@
 // (scripts/mcp-client-probe.ts --script, second client class)
 // initializes a session, lists + calls readJob/classify on a
 // scratch copy of the real bench container job — classify
-// byte-equal the direct CLI --json envelope, readJob
+// a compact summary whose totals match the direct CLI
+// --json envelope (v429mcpresponsesummary), readJob
 // byte-equal the direct-library summary (its named fallback)
 // — with unauthenticated/forged-session calls refused by name
 // in the same run, over stdio and over streamable HTTP; the
@@ -60,6 +61,7 @@ import { invokeCli } from "./cli.ts";
 import { mcpToolDescriptors } from "./libtools.ts";
 import { pageToolDescriptors } from "./page_tools.ts";
 import { highlightToolDescriptors } from "./highlight_tool.ts";
+import { collabToolDescriptors } from "./collab_tools.ts";
 import { readJobSummary } from "./mcp.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
@@ -146,17 +148,17 @@ function expectSession(toolsLine: Obj | undefined): void {
   expect(session.capabilities.tools.tiers).toEqual(["auto", "confirm"]);
   // Registry generated from the declarations, no drift:
   // stage (libtools) + page (v428pagetools) + highlight
-  // (v428highlightmcp), as mcp.ts MCP_TOOLS composes them
-  // (v428fullpasspinsweep: this leg still expected stage-only).
+  // (v428highlightmcp) + collab (v429mcptools), as mcp.ts
+  // MCP_TOOLS composes them.
   expect(JSON.stringify(toolsLine!.tools)).toBe(JSON.stringify([
     ...mcpToolDescriptors(), ...pageToolDescriptors(),
-    ...highlightToolDescriptors(),
+    ...highlightToolDescriptors(), ...collabToolDescriptors(),
   ]));
 }
 
 describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {
   test.skipIf(!HAVE_JOB)(
-    `stdio: session handshake, readJob/classify byte-equal, hostile calls refused by name${SKIP}`,
+    `stdio: session handshake, readJob byte-equal + classify summary, hostile calls refused by name${SKIP}`,
     async () => {
       const scratch = scratchCopy("stdio");
       try {
@@ -194,7 +196,8 @@ describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {
         }
         // readJob byte-equal the direct-library summary modulo
         // the activity summary (later calls appended entries);
-        // classify byte-equal the direct CLI --json envelope.
+        // classify is the compact summary (v429mcpresponsesummary)
+        // whose totals match the direct CLI --json envelope.
         expect(readJob!.structured?.activity?.entries).toBe(1);
         expect(withoutActivity(readJob!.structured)).toBe(
           withoutActivity(readJobSummary(scratch)),
@@ -203,7 +206,10 @@ describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {
           home: BENCH_HOME,
         });
         expect(cliClassify.code).toBe(0);
-        expect(JSON.stringify(classify!.structured)).toBe(JSON.stringify(cliClassify.body));
+        expect(classify!.structured?.tool).toBe("classify");
+        expect(classify!.structured?.classification?.totals).toEqual(
+          (cliClassify.body as Obj).job.totals);
+        expect(JSON.stringify(classify!.structured).length).toBeLessThan(8192);
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }

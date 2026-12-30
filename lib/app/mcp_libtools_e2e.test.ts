@@ -9,13 +9,12 @@
 //   - a generated registry over the library stage interfaces,
 //     served by the existing MCP server; every listed tool
 //     carries its confirmation tier (auto | confirm);
-//   - structured JSON results byte-equal the direct CLI --json
-//     envelope on the same job (classify/verify exactly; the
-//     writing stages plan/toolpaths modulo the scratch path,
-//     the created/generated timestamps each run stamps, and
-//     the outputs sha256s of files embedding those timestamps
-//     (part manifests/STEP headers) — named here, never
-//     silently fuzzy);
+//   - structured JSON results are compact summaries
+//     (v429mcpresponsesummary: what changed + job summary +
+//     stage extras + next steps, <8 KB on the bench job —
+//     never the full job.json dump the CLI --json envelope
+//     carries; classify totals / verify check counts still
+//     cross-check byte-equal against that envelope);
 //   - confirmation ladder server-enforced: confirm-tier
 //     without arguments.confirm === true is refused by name
 //     (confirmation_required) and writes nothing; never-tier
@@ -28,8 +27,8 @@
 // (scripts/mcp-client-probe.ts --script, its own bun process)
 // runs classify -> plan -> toolpaths -> verify in one stdio
 // session on a scratch copy of the real bench container job;
-// the direct CLI (invokeCli, the --json envelope) runs the
-// same stages for the byte comparison. Bench fixture is
+// the direct CLI (invokeCli, the --json envelope) runs
+// classify/verify for the count cross-check. Bench fixture is
 // read-only: CAMWISE_LIBTOOLS_E2E_JOB_DIR when set, else the
 // in-tree bench container; absent fixture = named skip,
 // never a silent pass. MLDXF_HOME points at the bench home
@@ -145,31 +144,18 @@ async function runScript(
   };
 }
 
-/** Byte comparison modulo exactly the named volatiles: the
- * scratch roots (A vs B), run-stamped timestamps, and the
- * outputs hashes of files embedding those timestamps. */
-function normalized(value: unknown, roots: string[]): string {
-  let text = JSON.stringify(value);
-  for (const root of roots) text = text.split(root).join("<SCRATCH>");
-  text = text.replace(/"(created_at|generated_at)":"[^"]*"/g, '"$1":"<TS>"');
-  text = text.replace(/"sha256":"[0-9a-f]{64}"/g, '"sha256":"<SHA>"');
-  return text;
-}
-
 function sha256File(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 describe("V5.7 library tools via MCP (e2e, bench container)", () => {
   test.skipIf(!HAVE_JOB)(
-    `external client classify->plan->toolpaths->verify byte-equal CLI, ladder enforced${SKIP}`,
+    `external client classify->plan->toolpaths->verify compact summaries, ladder enforced${SKIP}`,
     async () => {
       const a = scratchCopy("a");
-      const b = scratchCopy("b");
       try {
         const stepA = join(a, "inputs", "input.step");
         const plannedA = join(a, "planned");
-        const plannedB = join(b, "planned");
         const missing = join(a, "no-such-job");
 
         const session = await runScript(a, [
@@ -224,27 +210,38 @@ describe("V5.7 library tools via MCP (e2e, bench container)", () => {
         }
         expect(existsSync(join(plannedA, "job.json"))).toBe(true);
 
-        // Byte-equal CLI: classify + verify exact on same inputs.
+        // Compact summaries (v429mcpresponsesummary): bounded,
+        // pointers + counts, no job.json dump sections.
+        for (const line of [classify, plan, toolpaths, verify]) {
+          expect(JSON.stringify(line!.structured).length).toBeLessThan(8192);
+          expect(line!.structured?.tool).toBe(line!.tool);
+          expect(line!.structured?.next_steps?.length).toBeGreaterThan(0);
+        }
+        for (const line of [plan, toolpaths, verify]) {
+          expect(JSON.stringify(line!.structured?.next_steps)).toContain("readJob");
+        }
+        expect(plan!.structured?.job?.job_dir).toBe(plannedA);
+        expect(plan!.structured?.job?.layers?.count).toBeGreaterThan(0);
+        expect(plan!.structured?.job?.toolpaths).toBeUndefined();
+        expect(toolpaths!.structured?.job?.job_dir).toBe(plannedA);
+        expect(toolpaths!.structured?.job?.stages?.toolpaths).toBe(true);
+        expect(toolpaths!.structured?.toolpaths?.moves).toBeGreaterThan(0);
+        expect(toolpaths!.structured?.toolpaths?.skipped_total)
+          .toBeGreaterThanOrEqual(toolpaths!.structured?.toolpaths?.skipped?.length);
+
+        // Cross-check counts against the direct CLI --json
+        // envelope (unchanged, whole): classify totals and
+        // verify check counts match exactly.
         const cliClassify = await invokeCli(["--json", "check", stepA, "--auto"], { home: BENCH_HOME });
         expect(cliClassify.code).toBe(0);
-        expect(JSON.stringify(classify!.structured)).toBe(JSON.stringify(cliClassify.body));
+        expect(classify!.structured?.classification?.totals).toEqual(
+          (cliClassify.body as Obj).job.totals);
 
         const cliVerify = await invokeCli(["--json", "validate-job", plannedA], { home: BENCH_HOME });
         expect(cliVerify.code).toBe(0);
-        expect(JSON.stringify(verify!.structured)).toBe(JSON.stringify(cliVerify.body));
-
-        // Writing stages: same chain on scratch B via CLI,
-        // byte-equal modulo scratch root + run timestamps.
-        const cliPlan = await invokeCli(
-          ["--json", "plan", join(b, "inputs", "input.step"), "-o", plannedB, "--auto"],
-          { home: BENCH_HOME },
-        );
-        expect(cliPlan.code).toBe(0);
-        expect(normalized(plan!.structured, [a])).toBe(normalized(cliPlan.body, [b]));
-
-        const cliToolpaths = await invokeCli(["--json", "toolpaths", plannedB], { home: BENCH_HOME });
-        expect(cliToolpaths.code).toBe(0);
-        expect(normalized(toolpaths!.structured, [a])).toBe(normalized(cliToolpaths.body, [b]));
+        expect(verify!.structured?.validation?.checks_total).toBe(
+          (cliVerify.body as Obj).checks.length);
+        expect(verify!.structured?.validation?.checks_failed).toEqual([]);
 
         // Unconfirmed toolpaths on the finished job: refused,
         // job.json byte-identical after.
@@ -255,7 +252,6 @@ describe("V5.7 library tools via MCP (e2e, bench container)", () => {
         expect(sha256File(join(plannedA, "job.json"))).toBe(before);
       } finally {
         rmSync(a, { recursive: true, force: true });
-        rmSync(b, { recursive: true, force: true });
       }
     },
     900_000,

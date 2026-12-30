@@ -26,6 +26,7 @@ import {
   McpServerCore,
   readJobSummary,
   startMcpHttpServer,
+  summarizeStageResult,
 } from "./mcp.ts";
 
 function syntheticJobDir(): string {
@@ -414,6 +415,129 @@ describe("MCP response summary (v429mcpresponsesummary)", () => {
     expect(result.content[0]!.text.length).toBeLessThan(512);
     expect(result.content[0]!.text).toContain("readJob");
     expect(result.content[0]!.text.startsWith("{")).toBe(false);
+  });
+
+  test("summarizeStageResult: every stage shape compacts, extras kept, lists capped with totals", () => {
+    const blob = "z".repeat(60000);
+    const fullJob = {
+      job_id: "j1", job_dir: "/jobs/j1", job_version: 3,
+      cli_version: "2", created_at: "t", source_step: "p.step",
+      units: "mm", z_zero: "top", material: null, suggested_material: null,
+      parts: [{ name: "P01", label: "P01", footprint_mm: [10, 10], height_mm: 5, holes: [blob], pocket_count: 1, x_mm: 0, y_mm: 0 }],
+      layers: [{ layer: "POCKET", operation: "pocket" }],
+      layout: [{}], sheets: [{}], spacing: {},
+      tool_plan: { chosen: "A", error: null, plans: [blob] },
+      toolpaths: {
+        plan: "A",
+        stats: { operations: 2, moves: 100, rapid: 5, feed: 90, arc: 5 },
+        skipped: Array.from({ length: 25 }, (_, i) => ({
+          layer: "POCKET", loop: i, reason: "tool_too_large", detail: blob,
+        })),
+        operations: [{ layer: "POCKET", moves: [blob], tear_out_risks: [{}, {}] }],
+      },
+      workholding: {
+        recommendation: blob,
+        clamps: Array.from({ length: 20 }, (_, i) => ({
+          clamp_id: `c${i}`, method: "t_track_clamp", x_mm: i, y_mm: 6,
+          slot: "x-axis slot", reason: blob,
+          force_check: { status: "unproven", required_hold_down_n: 30, note: blob },
+        })),
+        balance: { verdict: "unproven", note: blob, required_hold_down_max_n: 30, worst_cut: { force_n: 2, x_mm: 1, y_mm: 2, layer: "POCKET" } },
+        alternatives: [{}, {}],
+      },
+      config_snapshot: { blob },
+      gcode: [{ file: "gcode/j1.nc", verified: true }],
+      flags: Array.from({ length: 20 }, () => blob),
+      cut_order: ["POCKET"],
+      outputs: [{ file: "job.json", sha256: blob }],
+      excluded_parts: [{ part: "P02", reason: blob }],
+    };
+    const bounded = (v: unknown) =>
+      expect(Buffer.byteLength(JSON.stringify(v))).toBeLessThan(8192);
+
+    const plan = summarizeStageResult("plan", { ok: true, job: fullJob }) as Obj;
+    bounded(plan);
+    expect(plan.job.job_id).toBe("j1");
+    expect(plan.job.truncated.flags).toBe(20);
+    expect(plan.excluded_parts[0].part).toBe("P02");
+    expect(JSON.stringify(plan)).not.toContain(blob);
+
+    const toolpaths = summarizeStageResult("toolpaths", { ok: true, job: fullJob }) as Obj;
+    bounded(toolpaths);
+    expect(toolpaths.toolpaths.moves).toBe(100);
+    expect(toolpaths.toolpaths.skipped).toHaveLength(10);
+    expect(toolpaths.toolpaths.skipped_total).toBe(25);
+    expect(toolpaths.toolpaths.tear_out_risks).toBe(2);
+
+    const guides = summarizeStageResult("guides", { ok: true, job: fullJob }) as Obj;
+    bounded(guides);
+    expect(guides.workholding.clamps).toHaveLength(16);
+    expect(guides.workholding.clamp_count).toBe(20);
+    expect(guides.workholding.balance_verdict).toBe("unproven");
+    expect(guides.workholding.clamps[0].force_status).toBe("unproven");
+
+    const gcode = summarizeStageResult("gcode", {
+      ok: true, job: fullJob,
+      gcode: { file: "gcode/j1.nc", post_id: "masso-mm", verified: true, sha256: "a".repeat(64) },
+      gcodes: [{ file: "gcode/j1.nc", post_id: "masso-mm", verified: true, sha256: "a".repeat(64) }],
+      roundtrip: { mismatched: 0, columns: 10, maxCluster: 0, maxDiffMm: 0, toleranceMm: 0.1, blob },
+      posted: { lines: 500, moves: 100, tools: [{ id: "T1", blob }] },
+      setup_sheets: [{ file: "gcode/j1.setup.json", markdown_file: "gcode/j1.setup.md" }],
+    }) as Obj;
+    bounded(gcode);
+    expect(gcode.gcode[0].verified).toBe(true);
+    expect(gcode.roundtrip.mismatched).toBe(0);
+    expect(gcode.posted).toEqual({ lines: 500, moves: 100, tools: ["T1"] });
+    expect(gcode.setup_sheets[0].markdown_file).toContain(".md");
+
+    const classify = summarizeStageResult("classify", {
+      ok: true,
+      job: {
+        command: "check", source_step: "p.step", path: "multi",
+        parts: [{ label: "P01", layers: 2, holes: 1, pockets: 1, flags: 1, flag_text: [blob] }],
+        totals: { layers: 2, holes: 1, pockets: 1, flags: 1 },
+      },
+    }) as Obj;
+    bounded(classify);
+    expect(classify.classification.totals.layers).toBe(2);
+    expect(classify.job).toBeUndefined();
+
+    const dxf = summarizeStageResult("plan", {
+      ok: true,
+      job: { command: "plan", mode: "dxf", job_dir: "/jobs/d", layers: 3, holes: 1, pockets: 1, flags: 0, dxf: "/jobs/d/p.dxf", source_step: "p.step" },
+    }) as Obj;
+    expect(dxf.dxf.layers).toBe(3);
+    expect(dxf.job).toBeUndefined();
+
+    const verify = summarizeStageResult("verify", {
+      ok: true, job_version: 3, has_toolpaths: true,
+      checks: [
+        { name: "a", ok: true },
+        ...Array.from({ length: 30 }, (_, i) => ({ name: `f${i}`, ok: false, detail: blob })),
+      ],
+    }) as Obj;
+    bounded(verify);
+    expect(verify.validation.checks_total).toBe(31);
+    expect(verify.validation.checks_passed).toBe(1);
+    expect(verify.validation.checks_failed).toHaveLength(20);
+    expect(verify.validation.checks_failed_total).toBe(30);
+
+    const geometry = summarizeStageResult("geometry", {
+      ok: true, job_id: "j1", dxf: "j1.dxf", bounds: { x: [0, 10] },
+      layers: [{ layer: "POCKET", z_top_mm: 5, z_bottom_mm: 0, loops: [[blob], [blob]] }],
+    }) as Obj;
+    bounded(geometry);
+    expect(geometry.geometry.layers[0].loop_count).toBe(2);
+    expect(JSON.stringify(geometry)).not.toContain(blob);
+
+    // Hostile: non-ok / unknown payloads never pass a dump through.
+    const failed = summarizeStageResult("plan", { ok: false, error: "x", message: blob }) as Obj;
+    bounded(failed);
+    expect(failed.error).toBe("x");
+    const unknown = summarizeStageResult("futureStage", { ok: true, blob }) as Obj;
+    bounded(unknown);
+    expect(unknown.result_keys).toEqual(["ok", "blob"]);
+    expect(JSON.stringify(unknown)).not.toContain(blob);
   });
 });
 

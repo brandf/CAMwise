@@ -1,7 +1,8 @@
 // V5.7 library tools — registry + confirmation ladder unit
 // leg (v428libtools). The proof is the e2e leg
 // (mcp_libtools_e2e.test.ts: external client, bench job,
-// byte-equal CLI); these pin the ladder edges without a
+// compact summaries cross-checked vs CLI); these pin the
+// ladder edges without a
 // fixture: generated descriptors, never/confirm refusals by
 // name before any handler runs, malformed-args usage_error.
 

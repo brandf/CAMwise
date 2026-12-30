@@ -3,7 +3,8 @@
 // V5.10 sessions/auth/localhost v428mcpsessions; V5.11a
 // activity log in the job dir v428activitylog; V5.11b
 // confirmation ladder UI+enforcement, undo v428confirmundo;
-// V5.6 page navigation/automation tools v428pagetools).
+// V5.6 page navigation/automation tools v428pagetools;
+// compact stage responses v429mcpresponsesummary).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
@@ -13,8 +14,11 @@
 // the generated stage registry (lib/app/libtools.ts:
 // classify/plan/toolpaths/verify + inspect/geometry/guides/
 // gcode/rerun) over the same transports, confirmation ladder
-// server-enforced, results byte-equal the CLI --json
-// envelope. readJob keeps its summary body below.
+// server-enforced. Stage results compact for the wire
+// (summarizeStageResult below: readJob-style summary +
+// pointers, short text line — never the full job.json
+// duplicated as text); the CLI --json envelope stays whole
+// for direct callers. readJob keeps its summary body below.
 //
 // Transport decision (measured, docs-v4/spike-mcp/SPIKE.md):
 // hand-rolled MCP JSON-RPC, zero new dependencies. The surface
@@ -270,6 +274,486 @@ export function readJobSummary(jobDirPath: string): ReadJobSummary {
   return summarizeJob(job, dir.root, activitySummary(dir.root), handoff);
 }
 
+// ------------------------------------------------------------
+// Compact stage responses (v429mcpresponsesummary, V5 ship
+// blocker b). A stage handler's payload is the CLI --json
+// envelope, whose `job` is the full job.json — on the bench
+// container chain that was 22-159 KB structured per call,
+// duplicated as escaped JSON text for 48-349 KB on the wire,
+// on every mutating call. The MCP wire therefore carries a
+// readJob-style summary instead: what changed, the job
+// summary (parts/layers/stages/gcode/flags counts + names),
+// the stage's own decision-relevant extras (toolpath stats +
+// skipped loops, clamp placements, posted/round-trip numbers,
+// validation counts, geometry layer counts), and next-step
+// hints. Lists and long strings are capped with totals named,
+// so growth is bounded; the full record stays in job.json in
+// the named job dir and readJob re-reads the summary fresh
+// (activity + design-handoff state included). The CLI --json
+// envelope and callStageTool's direct-library result are
+// unchanged — compaction is the MCP response construction
+// only. Approval/undo semantics are untouched.
+
+type Obj = Record<string, unknown>;
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function asArr(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+function capText(v: unknown, max: number): string | null {
+  if (typeof v !== "string") return null;
+  return v.length <= max ? v : `${v.slice(0, max - 1)}…`;
+}
+
+/** Cap a list for the wire; the caller records the total
+ * beside it whenever the cap actually cut. */
+function capped<T>(list: T[], max: number): { items: T[]; total?: number } {
+  return list.length <= max
+    ? { items: list }
+    : { items: list.slice(0, max), total: list.length };
+}
+
+/** Trim a job summary's lists for a stage response (readJob
+ * itself keeps the untrimmed summary). Truncation is named
+ * with totals, never silent. */
+function trimJobSummary(summary: ReadJobSummary): Obj {
+  const truncated: Record<string, number> = {};
+  const parts = capped(summary.parts, 32);
+  if (parts.total !== undefined) truncated.parts = parts.total;
+  const names = capped(summary.layers.names, 64);
+  if (names.total !== undefined) truncated.layer_names = names.total;
+  const flagsAll = summary.flags.map((f) => capText(f, 384) ?? "");
+  const flags = capped(flagsAll, 8);
+  if (flags.total !== undefined) truncated.flags = flags.total;
+  const cutOrder = capped(summary.cut_order, 64);
+  if (cutOrder.total !== undefined) truncated.cut_order = cutOrder.total;
+  const gcodeFiles = capped(summary.gcode.files, 32);
+  if (gcodeFiles.total !== undefined) truncated.gcode_files = gcodeFiles.total;
+  return {
+    ...summary,
+    parts: parts.items,
+    layers: { ...summary.layers, names: names.items },
+    flags: flags.items,
+    cut_order: cutOrder.items,
+    gcode: { ...summary.gcode, files: gcodeFiles.items },
+    ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
+  };
+}
+
+/** Job summary from a stage payload's full job object. The
+ * payload job may lack fields a stage has not written yet;
+ * summarizeJob reads those as null/false/empty. */
+function jobSummaryFromPayload(job: Obj): Obj {
+  const jobDir = typeof job.job_dir === "string" ? job.job_dir : "";
+  return trimJobSummary(summarizeJob(job as unknown as Job, jobDir));
+}
+
+function compactCheck(job: Obj): Obj {
+  const partsAll = asArr(job.parts).filter(isObj).map((p) => {
+    const flagText = capped(
+      asArr(p.flag_text).map((f) => capText(f, 256) ?? ""), 8);
+    return {
+      label: p.label ?? null,
+      layers: p.layers ?? null,
+      holes: p.holes ?? null,
+      pockets: p.pockets ?? null,
+      flags: p.flags ?? null,
+      flag_text: flagText.items,
+      ...(flagText.total !== undefined ? { flag_text_total: flagText.total } : {}),
+    };
+  });
+  const parts = capped(partsAll, 32);
+  const excluded = capped(asArr(job.excluded_parts).filter(isObj).map((e) => ({
+    part: e.part ?? null,
+    reason: capText(e.reason, 256),
+  })), 16);
+  return {
+    source_step: job.source_step ?? null,
+    path: job.path ?? null,
+    parts: parts.items,
+    ...(parts.total !== undefined ? { parts_total: parts.total } : {}),
+    totals: isObj(job.totals) ? job.totals : null,
+    ...(excluded.items.length > 0
+      ? {
+          excluded_parts: excluded.items,
+          ...(excluded.total !== undefined
+            ? { excluded_parts_total: excluded.total } : {}),
+        }
+      : {}),
+  };
+}
+
+function compactToolpaths(job: Obj): Obj | null {
+  const tp = isObj(job.toolpaths) ? job.toolpaths : null;
+  if (!tp) return null;
+  const stats = isObj(tp.stats) ? tp.stats : {};
+  const skippedAll = asArr(tp.skipped).filter(isObj).map((s) => ({
+    ...(typeof s.layer === "string" ? { layer: s.layer } : {}),
+    ...(typeof s.loop === "number" ? { loop: s.loop } : {}),
+    reason: s.reason ?? null,
+    detail: capText(s.detail, 256),
+  }));
+  const skipped = capped(skippedAll, 10);
+  let tearOutRisks = 0;
+  for (const op of asArr(tp.operations)) {
+    if (isObj(op)) tearOutRisks += asArr(op.tear_out_risks).length;
+  }
+  return {
+    plan: tp.plan ?? null,
+    operations: stats.operations ?? asArr(tp.operations).length,
+    moves: stats.moves ?? null,
+    rapid: stats.rapid ?? null,
+    feed: stats.feed ?? null,
+    arc: stats.arc ?? null,
+    skipped: skipped.items,
+    skipped_total: skippedAll.length,
+    tear_out_risks: tearOutRisks,
+  };
+}
+
+function compactWorkholding(job: Obj): Obj | null {
+  const wh = isObj(job.workholding) ? job.workholding : null;
+  if (!wh) return null;
+  const clampsAll = asArr(wh.clamps).filter(isObj).map((c) => {
+    const force = isObj(c.force_check) ? c.force_check : {};
+    return {
+      clamp_id: c.clamp_id ?? null,
+      method: c.method ?? null,
+      x_mm: c.x_mm ?? null,
+      y_mm: c.y_mm ?? null,
+      slot: capText(c.slot, 128),
+      ...(force.status !== undefined ? { force_status: force.status } : {}),
+      ...(force.required_hold_down_n !== undefined
+        ? { required_hold_down_n: force.required_hold_down_n } : {}),
+    };
+  });
+  const clamps = capped(clampsAll, 16);
+  const balance = isObj(wh.balance) ? wh.balance : {};
+  const worst = isObj(balance.worst_cut) ? balance.worst_cut : null;
+  return {
+    recommendation: capText(wh.recommendation, 512),
+    clamps: clamps.items,
+    clamp_count: clampsAll.length,
+    ...(clamps.total !== undefined ? { clamps_total: clamps.total } : {}),
+    balance_verdict: balance.verdict ?? null,
+    balance_note: capText(balance.note, 384),
+    ...(balance.required_hold_down_max_n !== undefined
+      ? { required_hold_down_max_n: balance.required_hold_down_max_n } : {}),
+    ...(worst
+      ? {
+          worst_cut: {
+            force_n: worst.force_n ?? null,
+            x_mm: worst.x_mm ?? null,
+            y_mm: worst.y_mm ?? null,
+            layer: worst.layer ?? null,
+          },
+        }
+      : {}),
+    alternatives_count: asArr(wh.alternatives).length,
+  };
+}
+
+function compactGcodeEntries(entries: unknown[]): Obj[] {
+  return capped(entries.filter(isObj), 16).items.map((e) => ({
+    file: e.file ?? null,
+    post_id: e.post_id ?? null,
+    verified: e.verified ?? null,
+    sha256: e.sha256 ?? null,
+    ...(e.sheet !== undefined ? { sheet: e.sheet } : {}),
+    ...(e.side !== undefined ? { side: e.side } : {}),
+    ...(e.generated_at !== undefined ? { generated_at: e.generated_at } : {}),
+    ...(e.verified_reason !== undefined
+      ? { verified_reason: e.verified_reason } : {}),
+  }));
+}
+
+const READ_JOB_HINT =
+  "readJob {jobDir} re-reads the job summary fresh; the full record is job.json in the job dir";
+
+/** Compact one stage tool's CLI-envelope result for the MCP
+ * wire. Exported for the size/shape unit leg. A non-ok or
+ * unrecognized payload never rides through as a dump: errors
+ * are thrown by callStageTool before here, and an unknown
+ * future stage gets counts/keys only. */
+export function summarizeStageResult(tool: string, structured: unknown): Obj {
+  if (!isObj(structured) || structured.ok !== true) {
+    return isObj(structured)
+      ? {
+          ok: false,
+          tool,
+          error: structured.error ?? "internal_error",
+          message: capText(structured.message, 512) ?? "stage failed",
+        }
+      : { ok: false, tool, error: "internal_error", message: "stage returned no result" };
+  }
+  const job = isObj(structured.job) ? structured.job : null;
+  const jobDir = job && typeof job.job_dir === "string" ? job.job_dir : null;
+
+  switch (tool) {
+    case "classify":
+      return {
+        ok: true, tool,
+        changed: "classified the STEP — nothing written",
+        classification: job ? compactCheck(job) : null,
+        next_steps: [
+          "plan {step, out, confirm:true} writes the job dir (panel approval)",
+          "check flags/excluded_parts before planning",
+        ],
+      };
+    case "plan": {
+      if (job?.command === "check") {
+        return {
+          ok: true, tool,
+          changed: "plan check mode — classified only, nothing written",
+          classification: compactCheck(job),
+          next_steps: ["plan without mode:\"check\" (confirm:true) writes the job dir"],
+        };
+      }
+      if (job && typeof job.layers === "number") {
+        // dxf mode: counts + the DXF pointer, no job model.
+        return {
+          ok: true, tool,
+          changed: `wrote DXF output to ${jobDir ?? "the output dir"} (no job model in dxf mode)`,
+          dxf: {
+            job_dir: jobDir,
+            dxf: job.dxf ?? null,
+            source_step: job.source_step ?? null,
+            layers: job.layers,
+            holes: job.holes ?? null,
+            pockets: job.pockets ?? null,
+            flags: job.flags ?? null,
+          },
+          next_steps: ["plan with mode:\"full\" (confirm:true) for a job dir with toolpaths/gcode stages"],
+        };
+      }
+      const excluded = job
+        ? capped(asArr(job.excluded_parts).filter(isObj).map((e) => ({
+            part: e.part ?? null, reason: capText(e.reason, 256),
+          })), 16)
+        : { items: [] as Obj[], total: undefined };
+      return {
+        ok: true, tool,
+        changed: `wrote job dir ${jobDir ?? ""}`.trim(),
+        job: job ? jobSummaryFromPayload(job) : null,
+        ...(excluded.items.length > 0
+          ? {
+              excluded_parts: excluded.items,
+              ...(excluded.total !== undefined
+                ? { excluded_parts_total: excluded.total } : {}),
+            }
+          : {}),
+        ...(job && typeof job.inlay_plug_job_dir === "string"
+          ? { inlay_plug_job_dir: job.inlay_plug_job_dir } : {}),
+        next_steps: [
+          "toolpaths {jobDir, confirm:true} generates toolpaths",
+          "guides {jobDir, confirm:true} places workholding clamps",
+          READ_JOB_HINT,
+        ],
+      };
+    }
+    case "toolpaths":
+      return {
+        ok: true, tool,
+        changed: `regenerated toolpaths in ${jobDir ?? "the job dir"} (job.json rewritten; stale sim/validation stamps dropped when toolpaths changed)`,
+        job: job ? jobSummaryFromPayload(job) : null,
+        toolpaths: job ? compactToolpaths(job) : null,
+        next_steps: [
+          "check toolpaths.skipped / tear_out_risks before posting",
+          "guides {jobDir, confirm:true} places workholding clamps",
+          "gcode {jobDir, confirm:true} posts G-code (verified stamp needs a passing sim for the current toolpaths)",
+          READ_JOB_HINT,
+        ],
+      };
+    case "guides":
+      return {
+        ok: true, tool,
+        changed: `wrote workholding guides into ${jobDir ?? "the job dir"} (job.json + GUIDE_CLAMP layer + report)`,
+        job: job ? jobSummaryFromPayload(job) : null,
+        workholding: job ? compactWorkholding(job) : null,
+        next_steps: [
+          "verify clamp placement/balance by hand before cutting when the verdict is unproven",
+          "gcode {jobDir, confirm:true} posts G-code",
+          READ_JOB_HINT,
+        ],
+      };
+    case "gcode": {
+      const entries = asArr(structured.gcodes).length > 0
+        ? asArr(structured.gcodes)
+        : isObj(structured.gcode) ? [structured.gcode] : [];
+      const roundtrip = isObj(structured.roundtrip) ? structured.roundtrip : null;
+      const posted = isObj(structured.posted) ? structured.posted : null;
+      const setupSheets = capped(asArr(structured.setup_sheets).filter(isObj), 16);
+      return {
+        ok: true, tool,
+        changed: `posted G-code for ${jobDir ?? "the job dir"} (entries recorded in job.json)`,
+        job: job ? jobSummaryFromPayload(job) : null,
+        gcode: compactGcodeEntries(entries),
+        ...(roundtrip
+          ? {
+              roundtrip: {
+                mismatched: roundtrip.mismatched ?? null,
+                columns: roundtrip.columns ?? null,
+                maxCluster: roundtrip.maxCluster ?? null,
+                maxDiffMm: roundtrip.maxDiffMm ?? null,
+                toleranceMm: roundtrip.toleranceMm ?? null,
+              },
+            }
+          : {}),
+        ...(posted
+          ? {
+              posted: {
+                lines: posted.lines ?? null,
+                moves: posted.moves ?? null,
+                tools: capped(
+                  asArr(posted.tools).map((t) =>
+                    isObj(t) ? (t.id ?? null) : t), 16).items,
+              },
+            }
+          : {}),
+        ...(setupSheets.items.length > 0
+          ? {
+              setup_sheets: setupSheets.items.map((s) => ({
+                file: s.file ?? null, markdown_file: s.markdown_file ?? null,
+              })),
+            }
+          : {}),
+        ...(asArr(structured.stock_probe_programs).length > 0
+          ? { stock_probe_programs: compactGcodeEntries(asArr(structured.stock_probe_programs)) }
+          : {}),
+        ...(asArr(structured.flip_probe_programs).length > 0
+          ? { flip_probe_programs: compactGcodeEntries(asArr(structured.flip_probe_programs)) }
+          : {}),
+        next_steps: [
+          "only run files whose gcode entry verified:true; unverified files are inspection-only",
+          "verify {jobDir} re-validates the job record",
+          READ_JOB_HINT,
+        ],
+      };
+    }
+    case "rerun":
+      return {
+        ok: true, tool,
+        changed: `reproduced job dir ${jobDir ?? ""} from its config snapshot`.trim(),
+        job: job ? jobSummaryFromPayload(job) : null,
+        ...(job && typeof job.inlay_plug_job_dir === "string"
+          ? { inlay_plug_job_dir: job.inlay_plug_job_dir } : {}),
+        next_steps: [
+          "toolpaths/guides/gcode (confirm:true) as the stages require",
+          READ_JOB_HINT,
+        ],
+      };
+    case "inspectJob":
+      return {
+        ok: true, tool,
+        changed: "read-only inspect — nothing written",
+        job: job ? jobSummaryFromPayload(job) : null,
+        ...(job && typeof job.manifest_file === "string"
+          ? { manifest_file: job.manifest_file } : {}),
+        next_steps: [READ_JOB_HINT],
+      };
+    case "verify":
+    case "validateJob": {
+      const checks = asArr(structured.checks).filter(isObj);
+      const failed = checks.filter((c) => c.ok !== true);
+      const failedCapped = capped(failed.map((c) => ({
+        name: c.name ?? null, detail: capText(c.detail, 256),
+      })), 20);
+      return {
+        ok: true, tool,
+        changed: "read-only validation — nothing written",
+        validation: {
+          job_version: structured.job_version ?? null,
+          has_toolpaths: structured.has_toolpaths ?? null,
+          checks_total: checks.length,
+          checks_passed: checks.length - failed.length,
+          checks_failed: failedCapped.items,
+          ...(failedCapped.total !== undefined
+            ? { checks_failed_total: failedCapped.total } : {}),
+        },
+        next_steps: [
+          "schema validation only — simVerify {jobDir, confirm:true} for gouge/stock verdicts",
+          READ_JOB_HINT,
+        ],
+      };
+    }
+    case "geometry": {
+      const layersAll = asArr(structured.layers).filter(isObj).map((l) => ({
+        layer: l.layer ?? null,
+        z_top_mm: l.z_top_mm ?? null,
+        z_bottom_mm: l.z_bottom_mm ?? null,
+        loop_count: Array.isArray(l.loops) ? l.loops.length : (l.loop_count ?? null),
+      }));
+      const layers = capped(layersAll, 64);
+      return {
+        ok: true, tool,
+        changed: "read-only geometry summary — nothing written (loops stay in the job DXF)",
+        geometry: {
+          job_id: structured.job_id ?? null,
+          dxf: structured.dxf ?? null,
+          bounds: isObj(structured.bounds) ? structured.bounds : null,
+          layers: layers.items,
+          layer_count: layersAll.length,
+          ...(layers.total !== undefined ? { layers_total: layers.total } : {}),
+        },
+        next_steps: [READ_JOB_HINT],
+      };
+    }
+    case "editDesignProgram": {
+      const edit = isObj(structured.design_edit) ? structured.design_edit : null;
+      return {
+        ok: true, tool,
+        changed: edit
+          ? `verified + committed design program ${String(edit.source ?? "")} (STEP ${String(edit.step_path ?? "")})`
+          : "verified + committed the design program",
+        design_edit: edit,
+        next_steps: [
+          "sendDesignToJobPrep {source, confirm:true} plans a job from the verified design",
+          "plan {step: design_edit.step_path, confirm:true} plans directly from the exported STEP",
+        ],
+      };
+    }
+    case "sendDesignToJobPrep": {
+      const handoff = isObj(structured.design_handoff)
+        ? structured.design_handoff : null;
+      const handoffDir = handoff && typeof handoff.job_dir === "string"
+        ? handoff.job_dir : null;
+      let summary: Obj | null = null;
+      if (handoffDir) {
+        try {
+          summary = trimJobSummary(readJobSummary(handoffDir));
+        } catch {
+          summary = null; // handoff record still names the job dir
+        }
+      }
+      return {
+        ok: true, tool,
+        changed: `sent design to Job Prep job ${handoffDir ?? ""}`.trim(),
+        design_handoff: handoff,
+        job: summary,
+        next_steps: [
+          "toolpaths {jobDir: design_handoff.job_dir, confirm:true} generates toolpaths",
+          READ_JOB_HINT,
+        ],
+      };
+    }
+    default:
+      // Unknown/future stage: bounded by construction — a job
+      // summary when the payload carries one, else result keys.
+      return {
+        ok: true, tool,
+        changed: `${tool} completed`,
+        ...(job && typeof job.job_id === "string"
+          ? { job: jobSummaryFromPayload(job) }
+          : { result_keys: Object.keys(structured).slice(0, 32) }),
+        next_steps: [READ_JOB_HINT],
+      };
+  }
+}
+
 /** tools/list: library stage tools (V5.7), page tools
  * (V5.6, lib/app/page_tools.ts), then the highlight tool
  * (v428highlightmcp, lib/app/highlight_tool.ts), each
@@ -302,7 +786,10 @@ function rpcError(id: JsonRpcId, code: number, message: string): JsonRpcResponse
 function toolError(id: JsonRpcId, errorName: string, message: string): JsonRpcResponse {
   const payload = { ok: false, error: errorName, message };
   return result(id, {
-    content: [{ type: "text", text: JSON.stringify(payload) }],
+    // Short text line, not a second serialized copy of the
+    // structured payload (v429mcpresponsesummary): clients
+    // that read only text still get the named error + remedy.
+    content: [{ type: "text", text: capText(`${errorName}: ${message}`, 1024) ?? errorName }],
     structuredContent: payload,
     isError: true,
   });
@@ -332,9 +819,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
+/** One short pointer line as text content. The structured
+ * summary rides in structuredContent; serializing it again
+ * as text doubled (with escaping, more than doubled) every
+ * response's token cost — the Dec 29 blowup. A text-only
+ * client still learns what happened and where the state is. */
+function toolResultText(tool: string, structured: unknown): string {
+  const s = isObj(structured) ? structured : {};
+  let line: string;
+  if (typeof s.changed === "string") {
+    line = `${tool} ok — ${s.changed}. Summary in structuredContent; full state via readJob / job.json in the job dir.`;
+  } else if (typeof s.job_id === "string" && typeof s.job_dir === "string") {
+    const layers = isObj(s.layers) ? s.layers.count : null;
+    line = `${tool} ok — job ${s.job_id} at ${s.job_dir}` +
+      `${typeof layers === "number" ? `, ${layers} layers` : ""}. Summary in structuredContent.`;
+  } else if (typeof s.verdict === "string") {
+    line = `${tool} ok — verdict ${s.verdict}${typeof s.job_dir === "string" ? ` for ${s.job_dir}` : ""}. Verdict sections in structuredContent.`;
+  } else if (isObj(s.state) && typeof s.state.tab === "string") {
+    line = `${tool} ok — page tab ${s.state.tab}. State in structuredContent.`;
+  } else {
+    line = `${tool} ok — result in structuredContent.`;
+  }
+  return capText(line, 512) ?? `${tool} ok`;
+}
+
+function toolResult(id: JsonRpcId, tool: string, structured: unknown): JsonRpcResponse {
   return result(id, {
-    content: [{ type: "text", text: JSON.stringify(structured) }],
+    content: [{ type: "text", text: toolResultText(tool, structured) }],
     structuredContent: structured,
     isError: false,
   });
@@ -504,7 +1015,11 @@ async function callTool(
         client: session.client,
       });
     } else {
-      structured = await callStageTool(tool.name, args);
+      // Stage results compact for the wire (summary +
+      // pointers, v429mcpresponsesummary); the handler's
+      // CLI-envelope payload never leaves the server whole.
+      structured = summarizeStageResult(
+        tool.name, await callStageTool(tool.name, args));
     }
     const job = (structured as { job?: { job_dir?: unknown } } | null)?.job;
     const structuredJobDir =
@@ -519,9 +1034,14 @@ async function callTool(
     return {
       ...base,
       response: structuredError === null
-        ? toolResult(id, structured)
+        ? toolResult(id, tool.name, structured)
         : result(id, {
-            content: [{ type: "text", text: JSON.stringify(structured) }],
+            content: [{
+              type: "text",
+              text: capText(
+                `${structuredError}: ${typeof (structured as Obj).message === "string" ? (structured as Obj).message : "tool failed"}`,
+                1024) ?? structuredError,
+            }],
             structuredContent: structured,
             isError: true,
           }),
@@ -848,7 +1368,7 @@ export class McpServerCore {
             // The summary includes this call's own entry, so
             // the response stays byte-equal the direct-library
             // summary read after the call.
-            return { response: toolResult(id, readJobSummary(jobDir)) };
+            return { response: toolResult(id, "readJob", readJobSummary(jobDir)) };
           }
         }
         return { response: outcome.response };

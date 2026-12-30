@@ -28,11 +28,15 @@
 //           (serve starts a server, init writes the home
 //           libraries, build-view3d writes the server bundle).
 //
-// Results are the CLI --json envelope verbatim
+// Handler results are the CLI --json envelope verbatim
 // ({ok:true, ...payload} / {ok:false, error, message}):
-// the same handlers, the same context builder, so a tool
-// result is byte-equal the direct CLI/library call on the
-// same job. Malformed arguments (missing, wrong type,
+// the same handlers, the same context builder, so
+// callStageTool is byte-equal the direct CLI/library call on
+// the same job. The MCP wire compacts that envelope to a
+// summary + pointers before it leaves the server
+// (mcp.ts summarizeStageResult, v429mcpresponsesummary) —
+// the full job.json never rides a tool response.
+// Malformed arguments (missing, wrong type,
 // unknown key, bad choice) are usage_error by name, checked
 // against the generated schema before any handler runs.
 
@@ -126,7 +130,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "auto",
     description:
       "Classify a STEP file (features, layers, tool plans) and write nothing — " +
-      "the CLI `check` stage. Result is the CLI --json envelope verbatim.",
+      "the CLI `check` stage. Returns a compact classification summary (counts + flags), not a job dump.",
     args: planArgs,
     handler: cmdCheck,
   },
@@ -135,7 +139,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Full pipeline: classify, lay out, plan tools, write the job dir — " +
-      "the CLI `plan` stage. Writes; requires confirm:true and panel approval.",
+      "the CLI `plan` stage. Writes; requires confirm:true and panel approval. Returns a compact job summary + next steps; full record in job.json / readJob.",
     args: [
       ...planArgs,
       { name: "out", dest: "out", kind: "string", description: "Output job directory." },
@@ -155,7 +159,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Generate toolpaths for a finished job, rewriting its job.json — " +
-      "the CLI `toolpaths` stage. Writes; requires confirm:true and panel approval.",
+      "the CLI `toolpaths` stage. Writes; requires confirm:true and panel approval. Returns a compact summary (stats, skipped loops) + job summary, not the moves.",
     args: [jobDirArg],
     handler: cmdToolpaths,
   },
@@ -166,7 +170,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
       "Schema validation only: validate a job dir's job.json " +
       "against the schema — the CLI `validate-job` stage. " +
       "NOT simulation verification; use simVerify for gouge/" +
-      "stock verdicts. Read-only; writes nothing.",
+      "stock verdicts. Read-only; writes nothing. Returns check counts + failed checks.",
     args: [jobDirArg],
     handler: cmdValidateJob,
   },
@@ -178,21 +182,21 @@ export const STAGE_TOOLS: readonly StageTool[] = [
       "validate a job dir's job.json against the schema — " +
       "the CLI `validate-job` stage. NOT simulation " +
       "verification; use simVerify for gouge/stock verdicts. " +
-      "Read-only; writes nothing.",
+      "Read-only; writes nothing. Returns check counts + failed checks.",
     args: [jobDirArg],
     handler: cmdValidateJob,
   },
   {
     name: "inspectJob",
     tier: "auto",
-    description: "Read-only inspect of a job dir (full job record) — the CLI `job` stage.",
+    description: "Read-only inspect of a job dir — the CLI `job` stage, returned as a compact job summary (full record stays in job.json).",
     args: [jobDirArg],
     handler: cmdJob,
   },
   {
     name: "geometry",
     tier: "auto",
-    description: "Layer geometry for the 3D view (per-layer loops + Z depths), read-only — the CLI `geometry` stage.",
+    description: "Layer geometry summary (per-layer loop counts + Z depths + bounds; loops stay in the job DXF), read-only — the CLI `geometry` stage.",
     args: [jobDirArg],
     handler: cmdGeometry,
   },
@@ -201,7 +205,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Workholding guides (slot-based clamp placement) for a finished job — " +
-      "the CLI `guides` stage. Writes; requires confirm:true and panel approval.",
+      "the CLI `guides` stage. Writes; requires confirm:true and panel approval. Returns clamp placements + balance verdict + job summary.",
     args: [jobDirArg],
     handler: cmdGuides,
   },
@@ -210,7 +214,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Post G-code through a native post, round-trip verified, entry recorded — " +
-      "the CLI `gcode` stage. Writes; requires confirm:true and panel approval.",
+      "the CLI `gcode` stage. Writes; requires confirm:true and panel approval. Returns posted entries + round-trip numbers + job summary.",
     args: [
       jobDirArg,
       { name: "post", dest: "post", kind: "string", description: "Post-processor id (e.g. masso-mm)." },
@@ -223,7 +227,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Reproduce a job from its job.json config snapshot — the CLI `rerun` " +
-      "stage. Writes; requires confirm:true and panel approval.",
+      "stage. Writes; requires confirm:true and panel approval. Returns a compact job summary + next steps.",
     args: [jobDirArg],
     handler: cmdRerun,
   },
