@@ -99,6 +99,10 @@ import {
   callHighlightTool, highlightTool, highlightToolDescriptors,
 } from "./highlight_tool.ts";
 import {
+  callCollabTool, collabTool, collabToolDescriptors,
+  validateCollabArgs,
+} from "./collab_tools.ts";
+import {
   designHandoffStatus, type DesignHandoffRecord,
   type DesignHandoffStatusName,
 } from "./design_handoff.ts";
@@ -272,7 +276,7 @@ export function readJobSummary(jobDirPath: string): ReadJobSummary {
  * generated from its registry; never-tier is never listed. */
 export const MCP_TOOLS = [
   ...mcpToolDescriptors(), ...pageToolDescriptors(),
-  ...highlightToolDescriptors(),
+  ...highlightToolDescriptors(), ...collabToolDescriptors(),
 ];
 
 type JsonRpcId = string | number | null;
@@ -324,6 +328,10 @@ interface ToolCallOutcome {
   undoId?: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
   return result(id, {
     content: [{ type: "text", text: JSON.stringify(structured) }],
@@ -335,7 +343,10 @@ function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
 async function callTool(
   id: JsonRpcId,
   params: Record<string, unknown>,
-  session: { id: string; client: { name: string; version: string } },
+  session: {
+    id: string; client: { name: string; version: string };
+    openJobDir: string | null;
+  },
 ): Promise<ToolCallOutcome> {
   const name = params.name;
   const rawArgs = params.arguments ?? {};
@@ -346,7 +357,8 @@ async function callTool(
   const stage = typeof name === "string" ? stageTool(name) : undefined;
   const page = typeof name === "string" ? pageTool(name) : undefined;
   const highlight = typeof name === "string" ? highlightTool(name) : undefined;
-  const tool = stage ?? page ?? highlight;
+  const collab = typeof name === "string" ? collabTool(name) : undefined;
+  const tool = stage ?? page ?? highlight ?? collab;
   if (tool === undefined) {
     return {
       response: rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`),
@@ -378,8 +390,10 @@ async function callTool(
       // name here, never reaching the approval card or page.
       const normalizedPageArgs = page ? validatePageArgs(page, args) : null;
       if (stage) validateStageArgs(stage, args);
+      if (collab) validateCollabArgs(collab, args);
       const targetJobDir =
         typeof args.jobDir === "string" ? args.jobDir
+        : collab && session.openJobDir !== null ? session.openJobDir
         : (tool.name === "plan" || tool.name === "sendDesignToJobPrep") &&
             typeof args.out === "string" ? args.out
         : null;
@@ -469,6 +483,11 @@ async function callTool(
         }
       }
       structured = readJobSummary(jobDir);
+    } else if (collab) {
+      // Collaboration tools (v429mcptools): anchors/threads/
+      // openJob/simVerify wrapping the existing stores and
+      // the CLI sim stage; openJob binds session.openJobDir.
+      structured = await callCollabTool(tool.name, args, session);
     } else if (highlight) {
       // Highlight tool (v428highlightmcp): auto-tier pointing
       // over the V5.5 store; writes highlights.json only, no
@@ -488,12 +507,29 @@ async function callTool(
       structured = await callStageTool(tool.name, args);
     }
     const job = (structured as { job?: { job_dir?: unknown } } | null)?.job;
+    const structuredJobDir =
+      (structured as { job_dir?: unknown } | null)?.job_dir;
     if (undoId) finalizeUndo(undoId);
+    // A structured ok:false (simVerify failing verdict) is a
+    // tool error carrying the named verdicts, not a success.
+    const structuredError =
+      isRecord(structured) && structured.ok === false
+        && typeof structured.error === "string"
+        ? structured.error : null;
     return {
       ...base,
-      response: toolResult(id, structured),
-      error: null,
-      resultJobDir: typeof job?.job_dir === "string" ? job.job_dir : null,
+      response: structuredError === null
+        ? toolResult(id, structured)
+        : result(id, {
+            content: [{ type: "text", text: JSON.stringify(structured) }],
+            structuredContent: structured,
+            isError: true,
+          }),
+      error: structuredError,
+      resultJobDir:
+        typeof job?.job_dir === "string" ? job.job_dir
+        : typeof structuredJobDir === "string" ? structuredJobDir
+        : null,
       ...(approval ? { approval } : {}),
       ...(undoId ? { undoId } : {}),
     };
@@ -533,6 +569,9 @@ export interface McpSessionInfo {
 interface McpSession extends McpSessionInfo {
   lastSeenMs: number;
   initializedNotification: boolean;
+  /** Job bound by openJob (v429mcptools): the session
+   * default for job-scoped collaboration tools. */
+  openJobDir: string | null;
 }
 
 export interface McpHandleOutcome {
@@ -560,7 +599,10 @@ function sessionRefusal(
 }
 
 function sessionInfo(session: McpSession): McpSessionInfo {
-  const { lastSeenMs: _lastSeenMs, initializedNotification: _initialized, ...info } = session;
+  const {
+    lastSeenMs: _lastSeenMs, initializedNotification: _initialized,
+    openJobDir: _openJobDir, ...info
+  } = session;
   return info;
 }
 
@@ -718,6 +760,7 @@ export class McpServerCore {
       lastSeenAt: new Date(nowMs).toISOString(),
       lastSeenMs: nowMs,
       initializedNotification: false,
+      openJobDir: null,
     };
     this.sessions.set(session.id, session);
     if (this.options.connectionBound) this.connectionSessionId = session.id;

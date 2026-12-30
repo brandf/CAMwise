@@ -392,6 +392,10 @@ export function resolveActivityJobDir(
 ): string | null {
   const jobDir = stringArg(args, "jobDir");
   if (jobDir !== null) return isJobDir(jobDir) ? jobDir : null;
+  // Collaboration tools (v429mcptools) may name the job by id
+  // (openJob) or by session default; their result job_dir is
+  // where the call acted, so it logs there.
+  if (resultJobDir && isJobDir(resultJobDir)) return resultJobDir;
   if (tool === "plan") {
     if (resultJobDir && isJobDir(resultJobDir)) return resultJobDir;
     const out = stringArg(args, "out");

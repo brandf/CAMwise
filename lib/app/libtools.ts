@@ -39,6 +39,7 @@
 import { CamwiseError } from "../model/index.ts";
 import { PAGE_TOOL_TIERS } from "./page_tools.ts";
 import { HIGHLIGHT_TOOL_TIERS } from "./highlight_tool.ts";
+import { COLLAB_TOOL_TIERS } from "./collab_tools.ts";
 import {
   buildCommandContext,
   cmdCheck,
@@ -162,8 +163,22 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     name: "verify",
     tier: "auto",
     description:
-      "Validate a job dir's job.json against the schema — the CLI " +
-      "`validate-job` stage. Read-only; writes nothing.",
+      "Schema validation only: validate a job dir's job.json " +
+      "against the schema — the CLI `validate-job` stage. " +
+      "NOT simulation verification; use simVerify for gouge/" +
+      "stock verdicts. Read-only; writes nothing.",
+    args: [jobDirArg],
+    handler: cmdValidateJob,
+  },
+  {
+    name: "validateJob",
+    tier: "auto",
+    description:
+      "Schema validation only (the honest name for verify): " +
+      "validate a job dir's job.json against the schema — " +
+      "the CLI `validate-job` stage. NOT simulation " +
+      "verification; use simVerify for gouge/stock verdicts. " +
+      "Read-only; writes nothing.",
     args: [jobDirArg],
     handler: cmdValidateJob,
   },
@@ -297,6 +312,7 @@ export const CONFIRMATION_LADDER: Readonly<Record<string, ConfirmationTier>> = {
   ...Object.fromEntries(STAGE_TOOLS.map((tool) => [tool.name, tool.tier])),
   ...PAGE_TOOL_TIERS,
   ...HIGHLIGHT_TOOL_TIERS,
+  ...COLLAB_TOOL_TIERS,
 };
 
 export function stageTool(name: string): StageTool | undefined {

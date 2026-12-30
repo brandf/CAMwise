@@ -559,10 +559,8 @@ describe("MCP collaboration tools (v429mcptools)", () => {
   });
 
   // Bench legs: fixture copied in read-only for proof, absent
-  // = named skip. Container verdict must match the CLI
-  // sim --verify adjudication (pass/expected_extra, gouge and
-  // stock named per part); machined's known stock_extra must
-  // report by name, never green.
+  // = named skip. Verdicts must match the CLI sim --verify
+  // adjudication, gouge/stock named per part, never green.
   const REPO = join(import.meta.dir, "..", "..");
   const bench = (name: string) =>
     join(REPO, "docs-v4", "bench", "runs", "jobs", name);
@@ -614,30 +612,42 @@ describe("MCP collaboration tools (v429mcptools)", () => {
     }
   }
 
+  // Adjudicated by CLI sim --verify on scratch copies
+  // (v429mcptools M2): container fails clamp_collision with
+  // P02 stock_extra_above; machined fails stock_oopsie with
+  // extra volume named. simVerify must match that state
+  // structured — named verdicts, never green, never bare.
   test.skipIf(!haveBench("container"))(
-    "simVerify bench container: named stock/gouge verdicts, not schema-only",
+    "simVerify bench container matches CLI adjudication: clamp_collision + stock_extra_above named",
     async () => {
       const out = await simVerifyBench("container");
-      expect(out.isError).toBe(false);
-      expect(["pass", "expected_extra"]).toContain(out.structured.verdict);
-      expect(out.structured.stock.verdict).toBe(out.structured.verdict);
-      expect(out.structured.stock.parts.length).toBeGreaterThan(0);
-      for (const part of out.structured.stock.parts) {
-        expect(part.error).toBeNull();
-        expect(typeof part.oopsie_volume_mm3).toBe("number");
-        expect(typeof part.extra_volume_mm3).toBe("number");
-      }
-      expect(out.structured.sim.fingerprint).toBe(true);
+      expect(out.isError).toBe(true);
+      expect(out.structured.error).toBe("clamp_collision");
+      expect(out.structured.verdict).toBe("fail");
+      expect(out.structured.clamp_collision).toBe("fail");
+      expect(out.structured.stock.verdict).toBe("fail");
+      const p02 = out.structured.stock.parts
+        .find((part: Obj) => part.part === "P02_P02");
+      expect(p02.error).toBe("stock_extra_above");
+      expect(p02.extra_volume_mm3).toBeGreaterThan(0);
+      expect(typeof p02.oopsie_volume_mm3).toBe("number");
+      expect(out.structured.sim.fingerprint).toBe(false);
     },
     600_000,
   );
 
   test.skipIf(!haveBench("machined"))(
-    "simVerify bench machined hostile: known stock_extra named, not green",
+    "simVerify bench machined hostile: stock_oopsie + extra volume named, not green",
     async () => {
       const out = await simVerifyBench("machined");
       expect(out.isError).toBe(true);
-      expect(out.structured.error).toBe("stock_extra");
+      expect(out.structured.error).toBe("stock_oopsie");
+      expect(out.structured.verdict).toBe("fail");
+      const part = out.structured.stock.parts[0];
+      expect(part.error).toBe("stock_oopsie");
+      expect(part.oopsie_volume_mm3).toBeGreaterThan(0);
+      expect(part.extra_volume_mm3).toBeGreaterThan(0);
+      expect(out.structured.sim.fingerprint).toBe(false);
     },
     600_000,
   );
