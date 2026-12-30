@@ -50,7 +50,22 @@
 // undeclared overcut gouge/oopsie.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/waterline.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+//
+// v430heavysuitej1: e2e/hostile legs chunked to
+// waterline_e2e_top/bottom + waterline_hostile_a-d
+// (full-pass J1, each file solo <900 s); this file
+// keeps the detection legs. Census in
+// lib/app/fullpass_h3_env.test.ts.
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v430heavysuitej1): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg; force a full GC between tests so each leg
+// starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
+
+
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync,
@@ -393,209 +408,5 @@ describe("waterline detection (v428waterline)", () => {
       .toEqual([]);
     expect(both.man.layers.filter((l) => l.operation === "vcarve"))
       .toEqual([]);
-  }, 1_800_000);
-});
-
-describe("waterline e2e", () => {
-  async function runJob(name: string, step: string, cfg: Obj, material?: string) {
-    const cfgPath = join(root, `${name}-config.json`);
-    writeFileSync(cfgPath, JSON.stringify(cfg));
-    const out = join(root, name);
-    const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
-    await cmdPlan(ctx, {
-      step, out, mode: "full", ...(material ? { material } : {}),
-    });
-    return { out, ctx };
-  }
-  const readJob = (dir: string) =>
-    JSON.parse(readFileSync(join(dir, "job.json"), "utf-8")) as Obj;
-  const chosen = (job: Obj) =>
-    job.tool_plan.plans.find((p: Obj) => p.id === job.tool_plan.chosen);
-
-  test("top: waterline contours < profile, gcode+sim clean wall preserved; flag-off none", async () => {
-    const on = await runJob(
-      "e2e-top", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-    );
-    await cmdToolpaths(on.ctx, { job_dir: on.out });
-    const job = readJob(on.out);
-    const planDd = chosen(job).layers.find((l: Obj) => l.operation === "waterline");
-    expect(planDd).toBeDefined();
-    expect(planDd.kind).toBe("ball-nose");
-    expect(planDd.note.toLowerCase()).toContain("waterline");
-    const ops = job.toolpaths.operations as Obj[];
-    const ddIdx = ops.findIndex((o) => o.operation === "waterline");
-    const profIdx = ops.findIndex((o) => o.operation === "profile");
-    expect(ddIdx).toBeGreaterThanOrEqual(0);
-    expect(profIdx).toBeGreaterThan(ddIdx);
-    expect(ops.some((o) => o.operation === "vcarve")).toBe(false);
-    const feeds = (ops[ddIdx]!.moves as Obj[]).filter((m) => m.t === "feed");
-    // Constant-Z levels: distinct feed tip Z count is
-    // the measured level count; floor Z8 reached, never
-    // below; contour radius stays inside opening.
-    const zs = [...new Set(feeds.map((m) => Math.round(m.z * 100) / 100))];
-    expect(zs.length).toBe(7);
-    expect(Math.min(...feeds.map((m) => m.z))).toBeGreaterThan(7.99);
-    expect(Math.min(...feeds.map((m) => m.z))).toBeLessThan(8.01);
-    const dd = job.layers.find((l: Obj) => l.operation === "waterline");
-    const [cx, cy] = dd.centres[0];
-    const maxR = Math.max(...feeds.map((m) => Math.hypot(m.x - cx, m.y - cy)));
-    expect(maxR).toBeLessThan(24.68);
-    expect(maxR).toBeGreaterThan(20);
-    expect(ops[ddIdx]!.notes.join(" ").toLowerCase()).toContain("scallop");
-
-    await cmdSim(on.ctx, { job_dir: on.out, verify: true });
-    await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm" });
-    await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
-    const sim = simVerifyEnvelope(on.out) as Obj;
-    console.log(
-      `waterline top e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
-      `failed_probes ${sim.counts?.failed_probes} ` +
-      `extra ${sim.validation?.parts?.[0]?.extra_volume_mm3} ` +
-      `oopsie ${sim.validation?.parts?.[0]?.oopsie_volume_mm3}`,
-    );
-    expect(sim.ok).toBe(true);
-    expect(sim.global.gouge_columns).toBe(0);
-    expect(sim.counts.failed_probes).toBe(0);
-    expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
-
-    const off = await runJob(
-      "e2e-off", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 } },
-    );
-    const offJob = readJob(off.out);
-    expect(offJob.layers.some((l: Obj) => l.operation === "waterline")).toBe(false);
-    expect(offJob.flags.some((f: string) => f.includes("waterline"))).toBe(false);
-  }, 1_800_000);
-
-  test("bottom sheet: side-B waterline < side-B profile, gcode+sim both setups clean", async () => {
-    const { out, ctx } = await runJob(
-      "e2e-bottom", steps.get("sheetBottom")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "250x150x18",
-    );
-    await cmdGuides(ctx, { job_dir: out });
-    await cmdToolpaths(ctx, { job_dir: out });
-    const job = readJob(out);
-    const planDd = chosen(job).layers.find((l: Obj) => l.operation === "waterline");
-    expect(planDd).toBeDefined();
-    expect(planDd.side).toBe("B");
-    const ops = job.toolpaths.operations as Obj[];
-    const ddIdx = ops.findIndex((o) => o.operation === "waterline");
-    const profIdx = ops.findIndex(
-      (o) => o.operation === "profile" && o.side === "B" &&
-        o.layer.startsWith(planDd.layer.split("__")[0]),
-    );
-    expect(ddIdx).toBeGreaterThanOrEqual(0);
-    expect(ops[ddIdx]!.side).toBe("B");
-    expect(profIdx).toBeGreaterThan(ddIdx);
-    expect(job.flags.some((f: string) => f.includes("waterline_not_flown"))).toBe(false);
-
-    await cmdSim(ctx, { job_dir: out, verify: true });
-    await cmdGcode(ctx, { job_dir: out, post: "masso-mm" });
-    await cmdGcode(ctx, { job_dir: out, post: "masso-mm", verify: true });
-    const gcodeFiles = readdirSync(join(out, "gcode"));
-    expect(gcodeFiles.some((f) => f.includes("side-b"))).toBe(true);
-    expect(gcodeFiles.some((f) => f.includes("side-a"))).toBe(true);
-    const sim = simVerifyEnvelope(out) as Obj;
-    console.log(
-      `waterline bottom e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
-      `failed_probes ${sim.counts?.failed_probes} ` +
-      `side_b ${(sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict} ` +
-      `extra ${sim.validation?.parts?.map((p: Obj) => p.extra_volume_mm3).join("/")} ` +
-      `oopsie ${sim.validation?.parts?.map((p: Obj) => p.oopsie_volume_mm3).join("/")}`,
-    );
-    expect(sim.ok).toBe(true);
-    expect(sim.global.gouge_columns).toBe(0);
-    expect(sim.counts.failed_probes).toBe(0);
-    expect((sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict).toBe("pass");
-  }, 1_800_000);
-
-  test("hostile no flip: bottom waterline stripped + named, no waterline cut", async () => {
-    const { out, ctx } = await runJob(
-      "e2e-noflip", steps.get("bottom")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-    );
-    const job = readJob(out);
-    const flag = (job.flags as string[]).find((f) =>
-      f.includes("waterline_not_flown"));
-    expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toMatch(/flip|side-b/);
-    expect(job.layers.some((l: Obj) => l.operation === "waterline")).toBe(false);
-    await cmdToolpaths(ctx, { job_dir: out });
-    const after = readJob(out);
-    expect(after.toolpaths.operations.some(
-      (o: Obj) => o.operation === "waterline")).toBe(false);
-    expect(existsSync(join(out, "job.json"))).toBe(true);
-  }, 1_800_000);
-
-  test("hostile record + waterline-cut moves: generator/sim fail by name, undeclared overcut gouge/oopsie", async () => {
-    const { out, ctx } = await runJob(
-      "e2e-hostile", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-    );
-    await cmdToolpaths(ctx, { job_dir: out });
-    const jobPath = join(out, "job.json");
-    const pristine = readFileSync(jobPath, "utf-8");
-
-    const cutMoves = JSON.parse(pristine) as Obj;
-    for (const o of cutMoves.toolpaths.operations) {
-      if (o.operation !== "waterline") continue;
-      for (const m of o.moves) if (m.t === "feed" && m.z < 15) m.z -= 3;
-    }
-    writeFileSync(jobPath, JSON.stringify(cutMoves));
-    const simCut = simVerifyEnvelope(out) as Obj;
-    expect(simCut.ok).toBe(false);
-    expect(
-      (simCut.global?.gouge_columns ?? 0) > 0 ||
-      JSON.stringify(simCut).toLowerCase().includes("oopsie"),
-    ).toBe(true);
-
-    for (const patch of [
-      { wall_angle_deg: 60 },
-      { depth_mm: 6 },
-      { opening_radius_mm: 20 },
-      { floor_radius_mm: 18 },
-      { ball_dia_mm: 30 },
-      { stepdown_mm: 6 },
-      { level_count: 3 },
-      { waterline_scallop_mm: 0 },
-      { centre_mm: [70, 60] },
-      { edge_land_mm: 0.5 },
-    ]) {
-      const hostile = JSON.parse(pristine) as Obj;
-      Object.assign(
-        hostile.layers.find((l: Obj) => l.operation === "waterline").est.waterline,
-        patch,
-      );
-      writeFileSync(jobPath, JSON.stringify(hostile));
-      await expect(cmdToolpaths(ctx, { job_dir: out }))
-        .rejects.toThrow(/waterline/);
-      const sim = simVerifyEnvelope(out) as Obj;
-      expect(sim.ok).toBe(false);
-      expect(JSON.stringify(sim)).toContain("waterline");
-    }
-    writeFileSync(jobPath, pristine);
-  }, 1_800_000);
-
-  test("clamp in crater: generator refuses by name", async () => {
-    const { out, ctx } = await runJob(
-      "e2e-clamp", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-    );
-    const jobPath = join(out, "job.json");
-    const job = readJob(out);
-    const dd = job.layers.find((l: Obj) => l.operation === "waterline");
-    expect(dd).toBeDefined();
-    const [cx, cy] = dd.centres[0];
-    job.workholding = {
-      clamps: [{
-        clamp_id: "TESTCLAMP", x_mm: cx, y_mm: cy,
-        footprint_mm: [20, 12],
-      }],
-    };
-    writeFileSync(jobPath, JSON.stringify(job));
-    await expect(cmdToolpaths(ctx, { job_dir: out }))
-      .rejects.toThrow(/waterline.*clamp|clamp.*waterline/i);
   }, 1_800_000);
 });

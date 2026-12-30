@@ -51,6 +51,12 @@
 // clean, plug one-sided).
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/inlay_multisheet.test.ts
+//
+// v430heavysuitej1: multi/flip e2e + hostile seam
+// legs chunked to inlay_multisheet_female_gcode/
+// female_sim/plug/flip/flip_sim/seam (full-pass J1,
+// each file solo <900 s); this file keeps the valid
+// two-sheet seam leg. Census in fullpass_h3_env.
 import {
   describe, test, expect, beforeAll, afterAll, afterEach,
 } from "bun:test";
@@ -196,153 +202,6 @@ async function expectSimClean(name: string, dir: string): Promise<void> {
   Bun.gc(true);
 }
 
-describe("multi-sheet inlay e2e (210x110 material forces 2 female sheets)", () => {
-  test(
-    "female sheets + one plug job, per-sheet gcode verified, sim clean, fit measured; off plain multi-sheet",
-    async () => {
-      const femaleDir = join(root, "ms-job");
-      const plugDir = join(root, "ms-job-inlay-plug");
-      const ctx = ctxFor("ms-on", { vcarve: { inlay: INLAY } });
-      await cmdPlan(ctx, { step, out: femaleDir, mode: "full", material: MATERIAL });
-      const female = readJob(femaleDir);
-      const plug = readJob(plugDir);
-      console.log(
-        `inlayms e2e: female sheets ${JSON.stringify(female.sheets)} ` +
-          `layout ${JSON.stringify(female.layout.map((l: Obj) => [l.name, l.x_mm, l.y_mm, l.sheet]))} ` +
-          `plug sheet ${JSON.stringify(plug.inlay_pair_job.plug_layout.sheet_mm)} ` +
-          `chosen ${plug.inlay_pair_job.plug_layout.chosen}`,
-      );
-      // Female: two sheets ride unchanged, males removed.
-      expect(female.sheets.map((s: Obj) => s.parts)).toEqual([
-        ["P01_P01", "P02_P02"],
-        ["P03_P03", "P04_P04"],
-      ]);
-      expect(female.layout.map((l: Obj) => l.sheet)).toEqual([0, 0, 1, 1]);
-      expect(layerNames(female).some((n: string) => n.includes("_MALE"))).toBe(false);
-      expect(layerNames(female).filter((n: string) => n.includes("_FEMALE"))).toHaveLength(4);
-      expect(female.flags.some((f: string) => f.includes("MULTI-SHEET"))).toBe(true);
-      // Provenance both ways: female sheets + per-pair sheet.
-      const rec = female.inlay_pair_job;
-      expect(rec.female_sheets.map((s: Obj) => [s.index, s.parts])).toEqual([
-        [0, ["P01_P01", "P02_P02"]],
-        [1, ["P03_P03", "P04_P04"]],
-      ]);
-      expect(rec.pairs.map((p: Obj) => [p.part, p.female_sheet])).toEqual([
-        ["P01_P01", 0], ["P02_P02", 0], ["P03_P03", 1], ["P04_P04", 1],
-      ]);
-      expect(plug.inlay_pair_job.female_sheets).toEqual(rec.female_sheets);
-      expect(plug.inlay_pair_job.pairs).toEqual(rec.pairs);
-      expect(female.flags.some(
-        (f: string) => f.includes("inlay_plug_job") && f.includes("sheet"),
-      )).toBe(true);
-      // Plug: one flat job for all four plugs, VCe nesting
-      // preserved, no sheet state rides into it.
-      expect(
-        layerNames(plug).every(
-          (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
-        ),
-      ).toBe(true);
-      // 4 plugs + 4 profile cuts (v428plugprofilecut).
-      expect(plug.layers).toHaveLength(8);
-      expect(plug.sheets).toBeUndefined();
-      expect(plug.inlay_pair_job.plug_layout.chosen).toBe("true_shape");
-      expect(plug.inlay_pair_job.plug_layout.sheet_mm).toEqual([90, 140]);
-      expectFit(female, plug);
-      // Female guides clamp per sheet; toolpaths + one
-      // verified G-code file per sheet; sim clean.
-      await cmdGuides(ctx, { job_dir: femaleDir });
-      const guided = readJob(femaleDir);
-      expect(guided.workholding.sheets).toHaveLength(2);
-      await cmdToolpaths(ctx, { job_dir: femaleDir });
-      await cmdGcode(ctx, { job_dir: femaleDir });
-      const femaleDone = readJob(femaleDir);
-      console.log(
-        `inlayms e2e female gcode ${JSON.stringify(femaleDone.gcode.map((g: Obj) => [g.file, g.sheet, g.verified]))}`,
-      );
-      expect(femaleDone.gcode.map((g: Obj) => g.sheet).sort()).toEqual([0, 1]);
-      expect(femaleDone.gcode.every((g: Obj) => g.verified === true)).toBe(true);
-      expect(readdirSync(join(femaleDir, "gcode")).filter((f) => f.endsWith(".nc")))
-        .toHaveLength(2);
-      await expectSimClean("female-multisheet", femaleDir);
-      // Plug toolpaths/G-code/sim.
-      await cmdToolpaths(ctx, { job_dir: plugDir });
-      await cmdGcode(ctx, { job_dir: plugDir });
-      const plugDone = readJob(plugDir);
-      expect(plugDone.gcode.length).toBeGreaterThan(0);
-      expect(plugDone.gcode.every((g: Obj) => g.verified === true)).toBe(true);
-      await expectSimClean("plug-multisheet", plugDir);
-      // Inlay off: plain multi-sheet job, same sheets/layout
-      // as the female job, no plug sibling.
-      const offDir = join(root, "ms-off");
-      const offCtx = ctxFor("ms-off", { vcarve: { inlay: false } });
-      await cmdPlan(offCtx, { step, out: offDir, mode: "full", material: MATERIAL });
-      expect(existsSync(join(root, "ms-off-inlay-plug"))).toBe(false);
-      const off = readJob(offDir);
-      expect(off.inlay_pair_job).toBeUndefined();
-      expect(off.sheets).toEqual(female.sheets);
-      expect(off.layout).toEqual(female.layout);
-    },
-    1_800_000, // v428fullpassh3env: e2e measured 1043s under sibling load (sim ok), 900s bar tripped
-  );
-});
-
-describe("flip inlay e2e (bottom pocket + inlay pair)", () => {
-  test(
-    "female keeps flip/side-B, plug one-sided, side A+B gcode verified, sim clean, fit measured",
-    async () => {
-      const femaleDir = join(root, "flip-job");
-      const plugDir = join(root, "flip-job-inlay-plug");
-      const ctx = ctxFor("flip-on", { vcarve: { inlay: INLAY } });
-      await cmdPlan(ctx, { step: flipStep, out: femaleDir, mode: "full", material: MATERIAL });
-      const female = readJob(femaleDir);
-      const plug = readJob(plugDir);
-      console.log(
-        `inlayms flip e2e: female layers ${JSON.stringify(layerNames(female))} ` +
-          `flip ${female.flip_registration?.status} plug layers ${JSON.stringify(layerNames(plug))}`,
-      );
-      // Female: flip plan + side-B work stay, males removed.
-      expect(female.flip_registration.status).toBe("ready");
-      expect(layerNames(female).some((n: string) => n.includes("SIDE_B"))).toBe(true);
-      expect(layerNames(female).some((n: string) => n.startsWith("FLIP_REGISTRATION"))).toBe(true);
-      expect(layerNames(female).some((n: string) => n.includes("_MALE"))).toBe(false);
-      expect(layerNames(female).filter((n: string) => n.includes("_FEMALE"))).toHaveLength(2);
-      expect(female.inlay_pair_job.female_flip.status).toBe("ready");
-      expect(plug.inlay_pair_job.female_flip).toEqual(female.inlay_pair_job.female_flip);
-      // Plug: one-sided flat, no flip/bottom/side-B state.
-      expect(
-        layerNames(plug).every(
-          (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
-        ),
-      ).toBe(true);
-      expect(plug.flip_registration).toBeUndefined();
-      expect(plug.bottom_features).toBeUndefined();
-      expect(plug.sheets).toBeUndefined();
-      expect(plug.flags.some((f: string) => f.includes("DO NOT FLIP"))).toBe(false);
-      expectFit(female, plug);
-      // Guides finalise the flip datum on the female job;
-      // toolpaths + side A/B G-code verified; sim clean.
-      await cmdGuides(ctx, { job_dir: femaleDir });
-      await cmdToolpaths(ctx, { job_dir: femaleDir });
-      await cmdGcode(ctx, { job_dir: femaleDir });
-      const femaleDone = readJob(femaleDir);
-      console.log(
-        `inlayms flip e2e female gcode ${JSON.stringify(femaleDone.gcode.map((g: Obj) => [g.file, g.side, g.verified]))} ` +
-          `flip after guides ${femaleDone.flip_registration?.status}`,
-      );
-      expect(femaleDone.flip_registration.status).toBe("ready");
-      expect(femaleDone.gcode.map((g: Obj) => g.side).sort()).toEqual(["A", "B"]);
-      expect(femaleDone.gcode.every((g: Obj) => g.verified === true)).toBe(true);
-      await expectSimClean("female-flip", femaleDir);
-      await cmdToolpaths(ctx, { job_dir: plugDir });
-      await cmdGcode(ctx, { job_dir: plugDir });
-      const plugDone = readJob(plugDir);
-      expect(plugDone.gcode.every((g: Obj) => g.verified === true)).toBe(true);
-      await expectSimClean("plug-flip", plugDir);
-    },
-    1_800_000, // v428fullpassh3env: e2e measured 1043s under sibling load (sim ok), 900s bar tripped
-  );
-});
-
 // Split-seam shapes (fake multi-part jobs, VCd/VCe pattern).
 describe("multi-sheet/flip split seam", () => {
   let seq = 0;
@@ -466,6 +325,7 @@ describe("multi-sheet/flip split seam", () => {
     return { tmpDir, outdir: join(dir, "fake-sheet"), job };
   }
 
+
   test("valid two-sheet seam splits with per-pair female_sheet provenance", () => {
     const { tmpDir, outdir, job } = fakeMulti();
     const res = splitInlayPlugJob({ tmpDir, outdir, job })!;
@@ -483,70 +343,5 @@ describe("multi-sheet/flip split seam", () => {
         (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
       ),
     ).toBe(true);
-  });
-
-  test("hostile malformed sheets refuse by name, no partial plug", () => {
-    for (const mutate of [
-      // P02 assigned to no sheet.
-      (j: Obj) => { j.sheets = [j.sheets[0]]; },
-      // P01 on both sheets.
-      (j: Obj) => { j.sheets[1].parts = ["P01_P01", "P02_P02"]; },
-      // Layout sheet disagrees with the assignment.
-      (j: Obj) => { j.layout[1].sheet = 0; },
-      // Unknown part on a sheet.
-      (j: Obj) => { j.sheets[1].parts = ["P02_P02", "P99_P99"]; },
-    ]) {
-      const { tmpDir, outdir, job } = fakeMulti(mutate);
-      expect(() => splitInlayPlugJob({ tmpDir, outdir, job })).toThrow(
-        /inlay_plug_job_unsupported_shape:.*sheet/,
-      );
-      expect(existsSync(`${outdir}-inlay-plug`)).toBe(false);
-    }
-  });
-
-  test("hostile flip refused / pair on side B refuse by name, no partial plug", () => {
-    const refused = fakeMulti((j) => {
-      delete j.sheets;
-      j.layout.forEach((l: Obj) => delete l.sheet);
-      j.flip_registration = {
-        status: "refused",
-        sheets: [{ sheet: 0, status: "refused", reason: "holes collide" }],
-      };
-    });
-    expect(() => splitInlayPlugJob(refused)).toThrow(
-      /inlay_plug_job_unsupported_shape:.*flip/,
-    );
-    expect(existsSync(`${refused.outdir}-inlay-plug`)).toBe(false);
-    const sideB = fakeMulti((j) => {
-      j.flip_registration = {
-        status: "ready",
-        sheets: [{ sheet: 0, status: "ready" }, { sheet: 1, status: "ready" }],
-      };
-      j.layers[1].side = "bottom";
-    });
-    expect(() => splitInlayPlugJob(sideB)).toThrow(
-      /inlay_plug_job_unsupported_shape:.*side B/,
-    );
-    expect(existsSync(`${sideB.outdir}-inlay-plug`)).toBe(false);
-  });
-
-  test("hostile missing male / oversize plug on a multi-sheet job keep VCd names", () => {
-    const missing = fakeMulti((j) => {
-      j.layers = j.layers.filter(
-        (l: Obj) => l.layer !== "P02_P02__VCARVE_D4.00_MALE",
-      );
-    });
-    expect(() => splitInlayPlugJob(missing)).toThrow(
-      /inlay_plug_job_missing_male/,
-    );
-    expect(existsSync(`${missing.outdir}-inlay-plug`)).toBe(false);
-    const oversize = fakeMulti((j) => {
-      j.material = { x: 80, y: 40, thickness: 12 };
-      j.sheets.forEach((s: Obj) => { s.material = { x: 80, y: 40, thickness: 12 }; });
-    });
-    expect(() => splitInlayPlugJob(oversize)).toThrow(
-      /inlay_plug_job_plug_oversize/,
-    );
-    expect(existsSync(`${oversize.outdir}-inlay-plug`)).toBe(false);
   });
 });
