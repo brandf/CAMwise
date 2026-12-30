@@ -300,6 +300,123 @@ describe("MCP protocol handler (in session)", () => {
   });
 });
 
+describe("MCP response summary (v429mcpresponsesummary)", () => {
+  // Ship blocker (b), Dec 29 live session: confirm-tier calls
+  // returned the full job.json duplicated as text +
+  // structuredContent (~150 KB structured, ~330-349 KB wire on
+  // the bench container chain plan/toolpaths/guides/gcode;
+  // inspectJob 346,896 wire bytes, geometry 33,912, readJob
+  // 3,737 with its summary duplicated). The agent needs the
+  // readJob-style summary + pointers, bounded <8 KB wire for a
+  // bench-scale job; full state stays in job.json / readJob.
+  function largeJobDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "camwise-mcp-test-large-job-"));
+    const moves = Array.from({ length: 500 }, (_, i) => ({
+      x: i * 0.5, y: i * 0.25, z: -1, feed: 800,
+    }));
+    writeFileSync(
+      join(dir, "job.json"),
+      JSON.stringify({
+        job_version: 3,
+        job_id: "large-synthetic",
+        cli_version: "2.0.0",
+        created_at: "2026-12-23T00:00:00Z",
+        source_step: "part.step",
+        units: "mm",
+        z_zero: "top",
+        material: null,
+        suggested_material: null,
+        parts: [{
+          name: "P01", label: "P01", footprint_mm: [100, 80],
+          height_mm: 12, holes: moves, pocket_count: 1,
+          x_mm: 10, y_mm: 10,
+        }],
+        layers: [
+          { layer: "P01__POCKET", operation: "pocket" },
+          { layer: "P01__PROFILE_THRU", operation: "profile" },
+        ],
+        layout: [{}],
+        sheets: [{}],
+        spacing: null,
+        tool_plan: { chosen: "A", error: null, plans: [{ blob: "x".repeat(20000) }] },
+        toolpaths: {
+          plan: "A",
+          stats: { operations: 12, moves: 6000, rapid: 80, feed: 5900, arc: 20 },
+          skipped: [],
+          operations: Array.from({ length: 12 }, (_, i) => ({
+            layer: `L${i}`, operation: "pocket", moves,
+          })),
+        },
+        workholding: { clamps: [], recommendation: "none" },
+        config_snapshot: { blob: "y".repeat(50000) },
+        gcode: [{ file: "gcode/x.nc", verified: true }],
+        sim: null,
+        validation: null,
+        flags: [],
+        cut_order: ["P01__POCKET", "P01__PROFILE_THRU"],
+        outputs: [{ file: "job.json", sha256: "0".repeat(64) }],
+      }),
+    );
+    return dir;
+  }
+
+  test("inspectJob returns a bounded summary + pointers, not the job.json dump duplicated as text", async () => {
+    const core = new McpServerCore();
+    const init = await initialize(core);
+    const dir = largeJobDir();
+    const outcome = await core.handle({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: withSession(init.sessionId, {
+        name: "inspectJob", arguments: { jobDir: dir },
+      }),
+    });
+    const wire = JSON.stringify(outcome.response);
+    const result = outcome.response?.result as {
+      isError: boolean;
+      content: { type: string; text: string }[];
+      structuredContent: Obj;
+    };
+    expect(result.isError).toBe(false);
+    expect(Buffer.byteLength(wire)).toBeLessThan(8192);
+    expect(result.structuredContent.ok).toBe(true);
+    expect(result.structuredContent.tool).toBe("inspectJob");
+    expect(result.structuredContent.job.job_id).toBe("large-synthetic");
+    expect(result.structuredContent.job.job_dir).toBe(dir);
+    expect(result.structuredContent.job.layers.count).toBe(2);
+    expect(result.structuredContent.job.stages.toolpaths).toBe(true);
+    // No dump sections ride along.
+    expect(result.structuredContent.job.toolpaths).toBeUndefined();
+    expect(result.structuredContent.job.config_snapshot).toBeUndefined();
+    expect(JSON.stringify(result.structuredContent.next_steps)).toContain("readJob");
+    // Text content is a short pointer line, not a second copy.
+    expect(result.content[0]!.text.length).toBeLessThan(512);
+    expect(result.content[0]!.text).toContain("inspectJob");
+    expect(result.content[0]!.text.startsWith("{")).toBe(false);
+  });
+
+  test("readJob text content is a short pointer, not the summary duplicated", async () => {
+    const core = new McpServerCore();
+    const init = await initialize(core);
+    const dir = largeJobDir();
+    const outcome = await core.handle({
+      jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: withSession(init.sessionId, {
+        name: "readJob", arguments: { jobDir: dir },
+      }),
+    });
+    const result = outcome.response?.result as {
+      isError: boolean;
+      content: { type: string; text: string }[];
+      structuredContent: Obj;
+    };
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent.job_id).toBe("large-synthetic");
+    expect(result.content[0]!.text.length).toBeLessThan(512);
+    expect(result.content[0]!.text).toContain("readJob");
+    expect(result.content[0]!.text.startsWith("{")).toBe(false);
+  });
+});
+
 describe("MCP localhost binding", () => {
   test("isLoopbackHost: 127/8, ::1, localhost only", () => {
     for (const host of ["127.0.0.1", "127.0.0.2", "127.255.0.1", "::1", "[::1]", "localhost", "LOCALHOST"]) {
