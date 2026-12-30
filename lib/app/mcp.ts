@@ -98,8 +98,8 @@ import {
   type ApprovalArgumentValue,
 } from "./confirm_undo.ts";
 import {
-  callPageTool, pageApprovalSummary, pageTool,
-  pageToolDescriptors, validatePageArgs,
+  assertPageControlRendered, callPageTool, pageApprovalSummary,
+  pageTool, pageToolDescriptors, validatePageArgs,
 } from "./page_tools.ts";
 import {
   callHighlightTool, highlightTool, highlightToolDescriptors,
@@ -917,6 +917,14 @@ async function callTool(
       // tab/control/action and hostile page values refuse by
       // name here, never reaching the approval card or page.
       const normalizedPageArgs = page ? validatePageArgs(page, args) : null;
+      // Rendered-control preflight (v429pagecontrol): an
+      // unrendered pageSetField target (Setup behind Edit
+      // options, another tab, no fresh heartbeat) refuses by
+      // name here — before the approval card, so no approval
+      // is wasted on a proposal that cannot land.
+      if (tool.name === "pageSetField" && normalizedPageArgs) {
+        await assertPageControlRendered(String(normalizedPageArgs.control));
+      }
       if (stage) validateStageArgs(stage, args);
       if (collab) validateCollabArgs(collab, args);
       const targetJobDir =

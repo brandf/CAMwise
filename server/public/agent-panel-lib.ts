@@ -1918,12 +1918,28 @@ const CamwiseAgentPanelLib = (() => {
           HTMLInputElement | HTMLSelectElement |
           HTMLTextAreaElement | null;
         if (!node) {
+          // True remedy (v429pagecontrol): already on Job
+          // prep means the Setup form is collapsed behind
+          // Edit options — "navigate to job-prep" there is
+          // misleading. The pre-approval preflight normally
+          // refuses first; this covers the view changing
+          // between heartbeat, approval, and execution.
           const home = control.startsWith("design_")
             ? "design" : "job-prep";
+          const tab = collectPageState().tab;
+          const remedy = tab === home
+            ? home === "job-prep"
+              ? "open Edit options (Setup) on Job prep first, then re-propose"
+              : `render it on the ${home} tab first, then re-propose`
+            : `navigate to ${home} first` +
+              (home === "job-prep"
+                ? " (and open Edit options/Setup if the form is collapsed)"
+                : "") +
+              ", then re-propose";
           return pageRefusal(
             "page_control_not_rendered",
-            `control ${control} is not rendered on the ` +
-            `${collectPageState().tab} tab — navigate to ${home} first`);
+            `control ${control} is not rendered on the ${tab} tab — ` +
+            `${remedy}; nothing was written`);
         }
         if (control === "auto") {
           if (typeof args.value !== "boolean") {

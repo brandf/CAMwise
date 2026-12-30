@@ -16,7 +16,14 @@
 // listed. Unknown tab/control/action refuse by name and
 // hostile values refuse page_value_invalid BEFORE any
 // approval prompt or command publish, so a refused proposal
-// never reaches the page; values are only ever assigned to a
+// never reaches the page. pageSetField also preflights the
+// fresh heartbeat before approval (v429pagecontrol): a
+// control the page does not report rendered — Result view
+// with the Setup form behind Edit options, or another tab —
+// refuses page_control_not_rendered with the true remedy,
+// and no fresh heartbeat refuses page_unavailable, so an
+// approval is never wasted on a proposal that cannot land.
+// Values are only ever assigned to a
 // control's .value by the page executor, never parsed as
 // markup or script.
 //
@@ -138,8 +145,12 @@ export const PAGE_TOOLS: readonly PageTool[] = [
       "Design-tab design_source|design_program, or the anchor " +
       "form control/<field>) on the page. Ask-tier: requires confirm:true " +
       "and panel approval naming the exact value. Unknown control refuses " +
-      "page_control_unknown, hostile/invalid value page_value_invalid, " +
-      "control not rendered on the current tab page_control_not_rendered.",
+      "page_control_unknown, hostile/invalid value page_value_invalid. " +
+      "A control not rendered on the current view (e.g. Setup form " +
+      "behind Edit options, or another tab) refuses " +
+      "page_control_not_rendered BEFORE any approval card, naming " +
+      "the true remedy; no fresh page heartbeat refuses " +
+      "page_unavailable likewise.",
     args: [
       {
         name: "control", kind: "string", required: true,
@@ -567,7 +578,10 @@ export function recordPageState(
  * it is stale/corrupt. Read-only. */
 export function readPageState(
   nowMs: number = Date.now(),
-): { state: PageState; reported_at: string; age_ms: number } | null {
+): {
+  state: PageState; reported_at: string; age_ms: number;
+  reported_ms: number;
+} | null {
   const raw = readJson(statePath()) as Record<string, unknown> | null;
   if (!raw || typeof raw.reported_ms !== "number") return null;
   const age = nowMs - raw.reported_ms;
@@ -578,10 +592,68 @@ export function readPageState(
       reported_at: typeof raw.reported_at === "string"
         ? raw.reported_at : new Date(raw.reported_ms).toISOString(),
       age_ms: age,
+      reported_ms: raw.reported_ms,
     };
   } catch {
     return null;
   }
+}
+
+/** Pre-approval rendered-control preflight for pageSetField
+ * (v429pagecontrol). The heartbeat's fields are exactly the
+ * controls the page executor can find ([name=<field>] in the
+ * DOM), so a field absent from a fresh heartbeat is not
+ * rendered: refuse by name BEFORE the approval card (mcp.ts
+ * gate) and again before publish (callPageTool), with the
+ * remedy that is actually true — Edit options/Setup when
+ * already on Job prep (completed job, form collapsed to the
+ * summary bar), navigating to the control's tab otherwise.
+ * No fresh heartbeat refuses page_unavailable: the page
+ * cannot answer, so no approval is wasted finding out. The
+ * executor keeps its own refusal for the race where the
+ * view changes between heartbeat, approval, and execution. */
+export async function assertPageControlRendered(
+  control: string,
+): Promise<void> {
+  // A heartbeat predating this proposal may also predate a
+  // view change (just navigated / just expanded): wait one
+  // panel poll cycle for a heartbeat reported after the
+  // proposal started before refusing on its absence. A
+  // rendered control passes immediately; the executor
+  // refusal covers the present-then-collapsed race.
+  const startMs = Date.now();
+  const deadlineMs = startMs + 2600;
+  let fresh = readPageState();
+  for (;;) {
+    if (fresh && control in fresh.state.fields) return;
+    if (fresh && fresh.reported_ms > startMs) break;
+    if (Date.now() >= deadlineMs) break;
+    await new Promise((r) => setTimeout(r, 100));
+    fresh = readPageState();
+  }
+  if (!fresh) {
+    throw new CamwiseError(
+      "page_unavailable",
+      `pageSetField ${control}: no fresh page heartbeat — the CAMwise page is not open (or is hidden) in a browser sharing this agent-state root; nothing was written and no approval was requested`,
+      1,
+    );
+  }
+  const home = control.startsWith("design_") ? "design" : "job-prep";
+  const tab = fresh.state.tab;
+  const remedy = tab === home
+    ? home === "job-prep"
+      ? "open Edit options (Setup) on Job prep first, then re-propose"
+      : `render it on the ${home} tab first, then re-propose`
+    : `navigate to ${home} first` +
+      (home === "job-prep"
+        ? " (and open Edit options/Setup if the form is collapsed)"
+        : "") +
+      ", then re-propose";
+  throw new CamwiseError(
+    "page_control_not_rendered",
+    `control ${control} is not rendered on the ${tab} tab — ${remedy}; nothing was written and no approval was requested`,
+    1,
+  );
 }
 
 // ------------------------------------------------------------ commands
@@ -778,6 +850,12 @@ export async function callPageTool(
       ok: true, tool: name, state: fresh.state,
       reported_at: fresh.reported_at, age_ms: fresh.age_ms,
     };
+  }
+
+  if (name === "pageSetField") {
+    // Re-check at publish time: the view may have changed
+    // while the approval card was up.
+    await assertPageControlRendered(String(normalized.control));
   }
 
   const timeoutMs = pageTimeoutMs();

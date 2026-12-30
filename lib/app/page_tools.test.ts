@@ -383,7 +383,7 @@ describe("command rendezvous", () => {
     expect(err.message).toContain("Edit options");
     expect(err.message).not.toContain("navigate to job-prep");
     expect(listPendingPageCommands()).toEqual([]);
-  });
+  }, 15000);
 
   test("setField unrendered on another tab refuses pre-publish, navigate remedy", async () => {
     recordPageState({ ...STATE, tab: "jobs", fields: {} });
@@ -399,7 +399,7 @@ describe("command rendezvous", () => {
     expect(designErr.errorName).toBe("page_control_not_rendered");
     expect(designErr.message).toContain("navigate to design");
     expect(listPendingPageCommands()).toEqual([]);
-  });
+  }, 15000);
 
   test("setField with no fresh heartbeat refuses page_unavailable pre-publish", async () => {
     const err = await errorOf(callPageTool("pageSetField",
@@ -407,7 +407,7 @@ describe("command rendezvous", () => {
     expect(err.errorName).toBe("page_unavailable");
     expect(err.message).toContain("no fresh page heartbeat");
     expect(listPendingPageCommands()).toEqual([]);
-  });
+  }, 15000);
 
   test("forged result binding refuses page_result_forged fail-closed", async () => {
     const call = callPageTool("pageNavigate", { tab: "jobs" }, SESSION);
