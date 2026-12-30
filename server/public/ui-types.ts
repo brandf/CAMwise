@@ -273,6 +273,11 @@ export interface AgentOutcome {
   message: string | null;
   job_dir: string | null;
   job_name: string | null;
+  /** True when job_dir holds a written job (job.json) the
+   * banner may open; a denied/failed plan to a fresh out
+   * names the out job but offers no Open job
+   * (v429panelreflect). Absent on older records. */
+  job_openable?: boolean;
   client: { name: string; version: string };
   argument_values: { key: string; value: string }[];
   summary: string | null;

@@ -294,12 +294,12 @@ function asRequest(value: unknown): ApprovalRequest | null {
           .map((a) => ({
             key: (a.key as string)
               .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
-            value: (a.value as string)
-              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 96),
+            value: capOutcomeText(
+              (a.value as string).replace(/[\u0000-\u001f\u007f]/g, ""), 96),
           }))
       : [],
     summary: typeof r.summary === "string"
-      ? r.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      ? capOutcomeText(r.summary.replace(/[\u0000-\u001f\u007f]/g, ""), 512)
       : null,
     binding: r.binding,
     requested_at: r.requested_at,
@@ -420,6 +420,12 @@ export interface ApprovalOutcomeRecord {
   message: string | null;
   job_dir: string | null;
   job_name: string | null;
+  /** True when job_dir holds a written job (job.json) the
+   * banner may open. A denied/failed plan to a fresh out
+   * names the out job (job_name) but is not openable — no
+   * Open-job button for an unwritten job
+   * (v429panelreflect, R2 shot 07). */
+  job_openable: boolean;
   client: { name: string; version: string };
   argument_values: ApprovalArgumentValue[];
   summary: string | null;
@@ -428,10 +434,26 @@ export interface ApprovalOutcomeRecord {
 
 const OUTCOME_KEEP = 20;
 
+/** Cap a banner string; truncation is visible, never a
+ * hard cut mid-word (v429panelreflect, R2 shot 11:
+ * "...see job.json \"validatio"). */
+function capOutcomeText(clean: string, cap: number): string {
+  return clean.length <= cap ? clean : `${clean.slice(0, cap - 1)}…`;
+}
+
 function cleanOutcomeString(value: unknown, cap: number): string | null {
   if (typeof value !== "string") return null;
-  const clean = value.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, cap);
+  const clean = capOutcomeText(
+    value.replace(/[\u0000-\u001f\u007f]/g, ""), cap);
   return clean === "" ? null : clean;
+}
+
+/** A job dir the banner may open: a written job.json is
+ * there. Checked at record/read time so a denied fresh
+ * out (never written) and a since-undone plan both read
+ * not-openable. */
+function jobOpenable(jobDir: string | null): boolean {
+  return jobDir !== null && existsSync(join(jobDir, "job.json"));
 }
 
 function asOutcomeRecord(value: unknown): ApprovalOutcomeRecord | null {
@@ -463,6 +485,10 @@ function asOutcomeRecord(value: unknown): ApprovalOutcomeRecord | null {
       (jobDir
         ? jobDir.split(/[\\/]/).filter(Boolean).pop() ?? null
         : null),
+    // Derived at read time, not trusted from the record:
+    // a job undone/removed since the outcome is no longer
+    // openable, and older records carry no field.
+    job_openable: jobOpenable(jobDir),
     client: {
       name: cleanOutcomeString(client.name, 128) ?? "unknown",
       version: cleanOutcomeString(client.version, 64) ?? "",
@@ -477,8 +503,8 @@ function asOutcomeRecord(value: unknown): ApprovalOutcomeRecord | null {
           .map((a) => ({
             key: (a.key as string)
               .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
-            value: (a.value as string)
-              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 96),
+            value: capOutcomeText(
+              (a.value as string).replace(/[\u0000-\u001f\u007f]/g, ""), 96),
           }))
       : [],
     summary: cleanOutcomeString(r.summary, 512),
@@ -536,17 +562,18 @@ export function recordApprovalOutcome(input: {
     outcome: input.outcome,
     error: input.error,
     message: input.message
-      ? input.message.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      ? capOutcomeText(input.message.replace(/[\u0000-\u001f\u007f]/g, ""), 512)
       : null,
     job_dir: input.jobDir,
     job_name: input.jobDir
       ? input.jobDir.split(/[\\/]/).filter(Boolean).pop() ?? null
       : null,
+    job_openable: jobOpenable(input.jobDir),
     client: input.client,
     argument_values: input.argumentValues ??
       humanArgumentValues(input.arguments),
     summary: input.summary
-      ? input.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      ? capOutcomeText(input.summary.replace(/[\u0000-\u001f\u007f]/g, ""), 512)
       : null,
     finished_at: new Date(input.nowMs ?? Date.now()).toISOString(),
   };
@@ -604,8 +631,9 @@ export async function requestPanelApproval(input: {
     argument_values: designEdit?.argument_values ??
       humanArgumentValues(input.arguments),
     summary: (designEdit?.summary ?? input.summary)
-      ? (designEdit?.summary ?? input.summary)!
-          .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      ? capOutcomeText(
+          (designEdit?.summary ?? input.summary)!
+            .replace(/[\u0000-\u001f\u007f]/g, ""), 512)
       : null,
     binding: bindingFor({
       id,

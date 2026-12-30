@@ -3753,6 +3753,37 @@ interface LoadOptions {
     loadJob(jobId, opts);
   }
 
+  // In-session deep link (v429panelreflect, R2 03/04): #job=
+  // was consumed only on first render, so the outcome
+  // banner's Open job (hash set + tab click) and any pasted
+  // link / back-forward hash change were no-ops. A hash
+  // naming a different job opens it now; the same job
+  // already loaded is left alone (deepLinkJob uses
+  // replaceState, which fires no hashchange, so opening a
+  // job never loops through here).
+  window.addEventListener('hashchange', function () {
+    var hm = /[#&]job=([^&]+)/.exec(String(window.location.hash || ''));
+    if (!hm) return;
+    var jobId: string;
+    try { jobId = decodeURIComponent(hm[1]); } catch (e) { return; }
+    if (jobId && jobId !== state.jobId) openJob(jobId);
+  });
+
+  // Agent outcome reflect (v429panelreflect): when an
+  // approved agent call (or a panel undo) lands on the job
+  // open here, re-read it so status/stages/downloads follow
+  // without a manual reload. A manual run in flight owns
+  // the view — its own followRun reloads at the end.
+  document.addEventListener('camwise:agent-outcome', function (ev) {
+    var o = (ev as CustomEvent).detail as {
+      decision?: string; job_name?: string | null;
+    } | null;
+    if (!o || o.decision !== 'approved' || !o.job_name) return;
+    if (o.job_name !== state.jobId) return;
+    if (state.status === 'running' || state.currentRun) return;
+    loadJob(state.jobId);
+  });
+
   var tab: JobPrepTab & { _state: JobPrepState } = {
     id: 'job-prep',
     label: 'Job prep',

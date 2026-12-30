@@ -1432,11 +1432,24 @@ export class McpServerCore {
                   ? "error" : "refused",
               error: outcome.error,
               message,
-              jobDir: jobDir ?? outcome.resultJobDir ??
-                (typeof outcome.args.jobDir === "string"
-                  ? outcome.args.jobDir
-                  : typeof outcome.args.out === "string"
-                    ? outcome.args.out : null),
+              // The banner names the job the call was ABOUT
+              // (v429panelreflect, R2 shot 07): for plan /
+              // sendDesignToJobPrep that is the out job —
+              // denied, it was never written and must not
+              // read as the source job the activity log
+              // resolved to. job_openable (confirm_undo)
+              // then suppresses Open job for the unwritten
+              // out. Other tools name their jobDir/result.
+              jobDir: (outcome.tool === "plan" ||
+                  outcome.tool === "sendDesignToJobPrep")
+                ? outcome.resultJobDir ??
+                  (typeof outcome.args.out === "string"
+                    ? outcome.args.out : jobDir)
+                : jobDir ?? outcome.resultJobDir ??
+                  (typeof outcome.args.jobDir === "string"
+                    ? outcome.args.jobDir
+                    : typeof outcome.args.out === "string"
+                      ? outcome.args.out : null),
               client: resolved.session.client,
               arguments: outcome.args,
               summary: outcome.approvalSummary ?? null,

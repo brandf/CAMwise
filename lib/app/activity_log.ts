@@ -260,15 +260,31 @@ export function humanArgumentValues(
   args: Record<string, unknown>,
 ): HumanArgumentValue[] {
   return Object.entries(args)
-    .filter(([k, v]) => k !== "confirm" && v !== undefined)
+    .filter(([k, v]) =>
+      k !== "confirm" && v !== undefined &&
+      // Machine ids are not human facts (v429panelreflect):
+      // the undo entry showed its raw undo_id UUID, thread
+      // entries their threadId. anchorId is the exception —
+      // it names a place on the job, prefix included below.
+      (k === "anchorId" || k === "anchor_id" ||
+        !/(?:_id|Id)$/.test(k)))
     .slice(0, 8)
     .map(([key, value]) => ({
       key: key.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
       // A design program is not a path or a label: its size
       // is the human fact, never a mangled code tail.
+      // An anchor id keeps its kind prefix (pocket/<layer>,
+      // part/<name>): the slash is identity, not a path.
       value: key === "program" && typeof value === "string"
         ? `${value.length} chars`
-        : humanValue(value),
+        : (key === "anchorId" || key === "anchor_id") &&
+            typeof value === "string"
+          ? (() => {
+              const clean = value.replace(/[\u0000-\u001f\u007f]/g, "");
+              return clean.length > 80
+                ? `${clean.slice(0, 77)}…` : clean;
+            })()
+          : humanValue(value),
     }));
 }
 

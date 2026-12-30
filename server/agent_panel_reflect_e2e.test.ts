@@ -315,6 +315,7 @@ describe("panel reflects agent work (v429panelreflect)", () => {
       expect(lines.find((l: any) => l.tool === "plan")?.ok).toBe(true);
       const done = await waitOutcome("done", outId);
       expect(done.target).toContain("Open job");
+      expect(done.text).not.toContain("confirm =");
       await shot("01-plan-done-banner.png");
       // R2 03/04: this click changed only the hash.
       await evalJs(
@@ -496,8 +497,7 @@ describe("panel reflects agent work (v429panelreflect)", () => {
       const id = "20261230-020400-panelreflect-sim";
       const jobDir = freshJob(id);
       const message =
-        `clamp collision for ${id}: simmed stock matches the ` +
-        "intended geometry (4130 probes, 0 failed); " +
+        `clamp collision for ${id}: stock matches geometry; ` +
         "clamp_collision: tool cylinder overlaps clamp " +
         "test-tt-clamp (clamp 2 at 70, 84) at move 170 (arc, " +
         "pocket P01_P01__POCKET_D6.00, EM12.70, clearance " +

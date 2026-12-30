@@ -2650,6 +2650,27 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     loadJob(jobId);
   }
 
+  // Agent outcome reflect (v429panelreflect, R2 shot 18):
+  // the open detail stayed "Toolpaths ready" after the
+  // agent's approved gcode landed (API Complete) — nothing
+  // re-read it. When an approved agent outcome (or a panel
+  // undo) lands, refresh what is on screen: the detail if
+  // it is that job, else the list badges. A rerun poll in
+  // flight owns the detail until it finishes.
+  document.addEventListener('camwise:agent-outcome', function (ev) {
+    var o = (ev as CustomEvent).detail as {
+      decision?: string; job_name?: string | null;
+    } | null;
+    if (!o || o.decision !== 'approved') return;
+    if (state.view === 'detail' && state.selectedId) {
+      if (o.job_name && o.job_name !== state.selectedId) return;
+      if (state.rerunPollTimer) return;
+      loadJob(state.selectedId);
+    } else if (state.view === 'list' && state.jobs !== null) {
+      loadList();
+    }
+  });
+
   // The tab object, plus the live view state for the
   // verification harness only (not part of the shell contract):
   // JobsTab does not declare _state, so the object is built as

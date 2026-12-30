@@ -1356,11 +1356,17 @@ const CamwiseAgentPanelLib = (() => {
 
     /** Strip full filesystem paths from a failure message:
      * the banner names the error in plain language, paths
-     * read as basenames like everywhere else in the panel. */
+     * read as basenames like everywhere else in the panel.
+     * Only a slash that STARTS a path counts — preceded by
+     * whitespace/quote/paren/colon/start and followed by at
+     * least two segments. A slash inside wording is not a
+     * path (v429panelreflect, R2 shot 11: "17 colliding
+     * move/clamp overlap(s)" read as "moveclamp"). */
     function plainMessage(message: string): string {
       return message.replace(
-        /(?:\/[\w.\-]+)+/g,
-        (path) => path.split("/").filter(Boolean).pop() ?? path,
+        /(^|[\s"'(=:])(\/(?:[\w.\-]+\/)+[\w.\-]+)/g,
+        (_m, lead: string, path: string) =>
+          lead + (path.split("/").filter(Boolean).pop() ?? path),
       );
     }
 
@@ -1370,6 +1376,7 @@ const CamwiseAgentPanelLib = (() => {
     function outcomeTarget(
       tool: string, jobName: string | null,
       argumentValues: { key: string; value: string }[],
+      jobOpenable: boolean = true,
     ): { tab: string; label: string; jobName: string | null } | null {
       const arg = (key: string) =>
         argumentValues.find((a) => a.key === key)?.value;
@@ -1384,7 +1391,10 @@ const CamwiseAgentPanelLib = (() => {
           : { tab: "job-prep", label: "Open Job prep" };
       } else if (tool === "pageTrigger") {
         target = { tab: "job-prep", label: "Open Job prep" };
-      } else if (jobName) {
+      } else if (jobName && jobOpenable) {
+        // No Open job for an unwritten job (denied/failed
+        // plan to a fresh out, v429panelreflect R2 07):
+        // the banner names it, there is nothing to open.
         target = { tab: "job-prep", label: "Open job" };
       }
       if (!target) return null;
@@ -1410,6 +1420,7 @@ const CamwiseAgentPanelLib = (() => {
         id: string; state: string; head: string;
         meta: string[]; tool: string; jobName: string | null;
         argumentValues: { key: string; value: string }[];
+        jobOpenable: boolean;
       };
       let display: Display | null = null;
       if (localOutcome && localOutcome.id !== dismissedOutcomeId) {
@@ -1417,6 +1428,13 @@ const CamwiseAgentPanelLib = (() => {
         display = {
           id: o.id, state: o.state, tool: o.tool,
           jobName: o.jobName, argumentValues: o.argumentValues,
+          // Local denied plan/send: the out job was not
+          // written by this call — no Open job until the
+          // server record says the job on disk is openable
+          // (it replaces this banner within a poll).
+          jobOpenable: !((o.state === "denied" ||
+              (o.state === "done" && o.id.startsWith("undo-"))) &&
+            (o.tool === "plan" || o.tool === "sendDesignToJobPrep")),
           head: o.state === "running"
             ? (o.id.startsWith("undo-")
                 ? `Undoing ${o.tool}…`
@@ -1439,6 +1457,7 @@ const CamwiseAgentPanelLib = (() => {
         display = {
           id: o.id, state, tool: o.tool, jobName: o.job_name,
           argumentValues: o.argument_values,
+          jobOpenable: o.job_openable !== false,
           head: state === "done"
             ? `Approved — ${o.tool} done`
             : state === "denied"
@@ -1487,15 +1506,27 @@ const CamwiseAgentPanelLib = (() => {
       }
       const actions = el("div", { class: "agent-panel-actions" });
       const target = outcomeTarget(
-        display.tool, display.jobName, display.argumentValues);
+        display.tool, display.jobName, display.argumentValues,
+        display.jobOpenable);
       if (target) {
         const open = el("button",
           { type: "button", "data-action": "open-outcome-target" },
           target.label);
         open.addEventListener("click", () => {
           if (target.jobName && target.tab === "job-prep") {
-            window.location.hash =
-              `#job=${encodeURIComponent(target.jobName)}`;
+            // Load the job in-session, not hash-only
+            // (v429panelreflect, R2 03/04: setting #job=
+            // after first render was a byte-identical
+            // no-op). openJob deep-links the hash itself;
+            // the hashchange handler covers pasted links.
+            const prep = (window as unknown as {
+              MldxfJobPrep?: { openJob?: (id: string) => void };
+            }).MldxfJobPrep;
+            if (prep?.openJob) prep.openJob(target.jobName);
+            else {
+              window.location.hash =
+                `#job=${encodeURIComponent(target.jobName)}`;
+            }
           }
           document.getElementById(`tab-${target.tab}`)?.click();
         });
@@ -1784,6 +1815,21 @@ const CamwiseAgentPanelLib = (() => {
         };
         outcomeSignature = "";
         renderOutcome();
+      }
+      if (ok) {
+        // Undo is an outcome too (v429panelreflect): the
+        // open Jobs detail / Job prep job must move back
+        // with the restored job.json, same event the
+        // server outcome dispatch uses.
+        document.dispatchEvent(new CustomEvent(
+          "camwise:agent-outcome", {
+            detail: {
+              tool: u.tool, decision: "approved",
+              outcome: "ok", error: null,
+              job_name: jobName(u.job_name, u.job_dir),
+              job_openable: true, undo: true,
+            },
+          }));
       }
     }
 
