@@ -240,6 +240,80 @@ afterAll(async () => {
 });
 
 describe(`design tab (V5.8a)${SKIP}`, () => {
+  // v429designtabcopy M1: Dec 29 screenshots 11/16/17 — brand
+  // reads "mldxf", Tools/Preferences carry stale V1/V2 copy,
+  // and the Design tab first screen is a bare path input with
+  // no guidance, example, status, editor, or preview.
+  test.skipIf(!HAVE_BENCH)("brand is CAMwise; Design empty state guides + example loads verified solid with editor", async () => {
+    expect(await evalJs(`document.title`)).toContain("CAMwise");
+    expect(await evalJs(
+      `document.querySelector('header h1').textContent`)).toBe("CAMwise");
+    await openDesignTab();
+    const empty = await evalJs(`(() => {
+      const n = document.querySelector('[data-role="design-empty"]');
+      return n ? n.textContent.replace(/\\s+/g, ' ') : '';
+    })()`);
+    expect(empty).toContain(".brep.ts");
+    expect(empty).toContain("STEP");
+    expect(empty.toLowerCase()).toContain("verified");
+    await evalJs(
+      `document.querySelector('[data-role="design-example"]').click()`);
+    await waitFor(
+      `!!document.querySelector('#tab-main [data-anchor-id="part/Bottom"]')`,
+      "bundled example Bottom listed", 60000);
+    const status = await evalJs(`(() => {
+      const n = document.querySelector('[data-role="design-status"]');
+      return n ? n.textContent.replace(/\\s+/g, ' ') : '';
+    })()`);
+    expect(status.toLowerCase()).toContain("verified");
+    expect(status).toContain("mm³");
+    expect(status).toContain("faces");
+    // Preview sits above the editor; editor holds program text.
+    expect(await evalJs(`(() => {
+      const view = document.querySelector('[data-role="design-view3d"]');
+      const ed = document.querySelector('[data-role="design-program"]');
+      return !!view && !!ed &&
+        !!(view.compareDocumentPosition(ed) &
+          Node.DOCUMENT_POSITION_FOLLOWING) &&
+        ed.value.includes('partName');
+    })()`)).toBe(true);
+    // Dirty draft is named and revert restores last-good text.
+    await evalJs(`(() => {
+      const ed = document.querySelector('[data-role="design-program"]');
+      ed.value = ed.value + '\\n// draft tweak\\n';
+      ed.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(
+      `(() => { const n = document.querySelector('[data-role="design-dirty"]');
+        return n && n.textContent.toLowerCase().includes('unsaved'); })()`,
+      "unsaved draft named");
+    await evalJs(
+      `document.querySelector('[data-role="design-revert"]').click()`);
+    await waitFor(
+      `!document.querySelector('[data-role="design-program"]')
+        .value.includes('draft tweak')`,
+      "revert restores last-good program");
+  }, 120000);
+
+  test.skipIf(!HAVE_BENCH)("no stale V1/V2 copy on Tools, Clamps & machine, Preferences", async () => {
+    for (const tab of ["tools", "clamps-machine", "preferences"]) {
+      await evalJs(`document.getElementById('tab-${tab}').click()`);
+      await waitFor(
+        `document.getElementById('tab-main').textContent.trim().length > 100`,
+        `${tab} tab rendered`);
+      await sleep(500);
+      const text = await evalJs(
+        `document.getElementById('tab-main').textContent`);
+      for (const stale of [
+        "advisory in V2", "V1 default", "(fixed in V2)",
+        "informational in V2", "no drawing editor in V2", "Off in V2",
+      ]) {
+        expect(text).not.toContain(stale);
+      }
+    }
+    await openDesignTab();
+  }, 120000);
+
   test.skipIf(!HAVE_BENCH)("STEP load lists bench container parts; program load lists Bottom", async () => {
     await openDesignTab();
     await loadSource(join(JOB_DIR, "inputs", "input.step"));
