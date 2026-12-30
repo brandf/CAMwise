@@ -43,12 +43,36 @@
 // node_modules entries EXCEPT brepjs — the Dec 29 stale
 // install, reproduced. Subprocesses run the copied tree.
 //
+// v429setuppreflight (hill-climb R1 major): setup on a
+// CLEAN tree (archive, no node_modules) exited 1 —
+// `bun install` inside setup succeeded (brepjs 20.32.3
+// installed, dist present) but the same-process lazy
+// import afterwards still refused design_dependency_
+// missing "Cannot find package 'brepjs'" (Bun resolution
+// state from process start, before node_modules existed;
+// a fresh `--check-only` process in the same tree passes).
+// The printed remedy was re-running the command that had
+// just failed. Contract pinned below:
+//   5. Clean tree: `bun scripts/setup.ts` exits 0 —
+//      post-install verification runs in a FRESH child
+//      process (spawned `--check-only`), never a
+//      same-process import after install — and `init`
+//      then succeeds. (Install runs only inside the
+//      scratch copy; the shared bun install cache is
+//      reused, so this leg proves process/resolution
+//      behavior, not registry reachability.)
+//   6. Verification still failing after a successful
+//      install refuses by name with NEW information
+//      (fresh-process check, node_modules/brepjs /
+//      registry checks) — never a bare "re-run the
+//      command that just failed" remedy.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/brep_first_run.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, readdirSync, rmSync,
-  symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
+  rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -56,17 +80,23 @@ const REPO = join(import.meta.dir, "..", "..");
 const SCRATCH_ROOT = process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch");
 const ROOT = join(SCRATCH_ROOT, `v429brepfirstrun-${process.pid}`);
 const ABSENT = join(ROOT, "absent-tree");
+const CLEAN = join(ROOT, "clean-tree");
+const NO_BREP_PIN = join(ROOT, "no-brep-pin-tree");
 const HOME = join(ROOT, "home");
 const STATE = join(ROOT, "agent-state");
 
 function run(
-  args: string[], opts: { cwd?: string; input?: string; env?: Record<string, string> } = {},
+  args: string[],
+  opts: {
+    cwd?: string; input?: string; env?: Record<string, string>;
+    timeout?: number;
+  } = {},
 ): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(process.execPath, args, {
     cwd: opts.cwd ?? ABSENT,
     input: opts.input,
     encoding: "utf-8",
-    timeout: 120_000,
+    timeout: opts.timeout ?? 120_000,
     env: {
       ...process.env,
       TMPDIR: SCRATCH_ROOT,
@@ -78,29 +108,36 @@ function run(
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-beforeAll(() => {
-  rmSync(ROOT, { recursive: true, force: true });
-  mkdirSync(ABSENT, { recursive: true });
-  mkdirSync(STATE, { recursive: true });
-  // Shipped tree, minus tests/bench weight the entry points
-  // never load.
-  cpSync(join(REPO, "lib"), join(ABSENT, "lib"), {
+/** Shipped tree, minus tests/bench weight the entry points
+ * never load — and minus node_modules: what a fresh
+ * archive/clone looks like before setup. */
+function copyShippedTree(dest: string): void {
+  mkdirSync(dest, { recursive: true });
+  cpSync(join(REPO, "lib"), join(dest, "lib"), {
     recursive: true,
     filter: (src) => !src.endsWith(".test.ts"),
   });
-  cpSync(join(REPO, "scripts"), join(ABSENT, "scripts"), {
+  cpSync(join(REPO, "scripts"), join(dest, "scripts"), {
     recursive: true,
     filter: (src) => !src.endsWith(".test.ts"),
   });
   for (const f of readdirSync(REPO)) {
     if (
       f === "camwise.ts" || f === "camwise-mcp.ts" ||
-      f === "package.json" || f.endsWith(".example.json") ||
+      f === "package.json" || f === "bun.lock" ||
+      f.endsWith(".example.json") ||
       f === "tool-crib.default.json"
     ) {
-      cpSync(join(REPO, f), join(ABSENT, f));
+      cpSync(join(REPO, f), join(dest, f));
     }
   }
+  expect(existsSync(join(dest, "node_modules"))).toBe(false);
+}
+
+beforeAll(() => {
+  rmSync(ROOT, { recursive: true, force: true });
+  mkdirSync(STATE, { recursive: true });
+  copyShippedTree(ABSENT);
   // Stale install: every dependency present except brepjs.
   const nm = join(REPO, "node_modules");
   expect(existsSync(join(nm, "brepjs"))).toBe(true);
@@ -259,4 +296,51 @@ describe("preflight with brepjs present (v429brepfirstrun)", () => {
     expect(r.status).toBe(0);
     expect(r.stdout + r.stderr).toContain("brepjs 20.32.3");
   }, 120_000);
+});
+
+describe("setup on a clean tree (v429setuppreflight)", () => {
+  test("setup installs, verifies in a fresh process rc0, init ok", () => {
+    copyShippedTree(CLEAN);
+    const r = run(["scripts/setup.ts"], { cwd: CLEAN, timeout: 280_000 });
+    const text = r.stdout + r.stderr;
+    expect(text).not.toContain("design_dependency_missing");
+    expect(r.status).toBe(0);
+    expect(text).toMatch(/fresh process/i);
+    expect(text).toContain("brepjs 20.32.3");
+    expect(
+      existsSync(join(CLEAN, "node_modules", "brepjs", "package.json")),
+    ).toBe(true);
+    const cleanHome = join(ROOT, "clean-home");
+    const init = run(["camwise.ts", "init", "--json"], {
+      cwd: CLEAN,
+      env: { MLDXF_HOME: cleanHome },
+    });
+    expect(init.status).toBe(0);
+    const payload = JSON.parse(init.stdout) as { ok: boolean };
+    expect(payload.ok).toBe(true);
+  }, 300_000);
+
+  test("verify failure after install: named, fresh-process, non-circular remedy", () => {
+    // Install succeeds but cannot provide brepjs (pin
+    // removed): verification must still refuse by name,
+    // in a fresh child process, with new information —
+    // not "re-run the command that just failed".
+    copyShippedTree(NO_BREP_PIN);
+    const pkgPath = join(NO_BREP_PIN, "package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as {
+      dependencies: Record<string, string>;
+    };
+    delete pkg.dependencies.brepjs;
+    writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+    const r = run(["scripts/setup.ts"], {
+      cwd: NO_BREP_PIN,
+      timeout: 280_000,
+    });
+    const text = r.stdout + r.stderr;
+    expect(r.status).toBe(1);
+    expect(text).toContain("design_dependency_missing");
+    expect(text).toMatch(/fresh process/i);
+    expect(text).not.toContain("Remedy: run `bun install`");
+    expect(text).toMatch(/node_modules\/brepjs|registry/i);
+  }, 300_000);
 });
