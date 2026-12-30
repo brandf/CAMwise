@@ -311,9 +311,22 @@ describe(`highlight intents (V5.5)${SKIP}`, () => {
       return n ? n.getAttribute('data-agent-highlight') : 'no-element';
     })()`);
     expect(layout).toBe("suggest");
-    // Named unsupported, never re-pointed.
-    expect(await cardText(ids.view3d!)).toContain("highlight_target_unsupported");
-    expect(await cardText(ids.view3d!)).toContain("control/view3d");
+    // Benign unsupported-on-this-tab: plain-language note,
+    // never a red raw-code error, never re-pointed
+    // (v429approvalcards).
+    const viewText = await cardText(ids.view3d!);
+    expect(viewText).not.toContain("highlight_target_unsupported");
+    expect(viewText).toContain("Not marked on this tab");
+    expect(viewText).toContain("control/view3d");
+    const viewNote = await evalJs(`(() => {
+      const c = document.querySelector(
+        '#agent-panel-highlights [data-highlight-id=${JSON.stringify(ids.view3d)}]');
+      return c ? {
+        errors: c.querySelectorAll('.agent-panel-error').length,
+        notes: c.querySelectorAll('.agent-panel-note').length,
+      } : null;
+    })()`);
+    expect(viewNote).toEqual({ errors: 0, notes: 1 });
 
     const after = hashTree(JOB_DIR);
     const added = [...after.keys()].filter((k) => !hashBefore.has(k));
@@ -352,10 +365,13 @@ describe(`highlight intents (V5.5)${SKIP}`, () => {
     await waitFor(
       `!document.querySelector('#agent-panel-highlights [data-highlight-id=${JSON.stringify(ids.show)}]')`,
       "show card dismissed", 12000);
+    // The pocket highlight still marks its part in the 2D
+    // layout (v429approvalcards: feature highlight decorates
+    // the part shape, not only the chip below the fold).
     await waitFor(
       `(() => { const n = document.querySelector('#tab-main [data-anchor-id="part/P01_P01"]');
-        return n && !n.hasAttribute('data-agent-highlight'); })()`,
-      "part decoration cleared", 12000);
+        return n && n.getAttribute('data-agent-highlight') === 'changed'; })()`,
+      "part shape marked by pocket highlight", 12000);
     const again = await api("POST",
       `/api/jobs/${JOB_ID}/highlights/${ids.show}/dismiss`, { author: "Brandon" });
     expect(again.status).toBe(409);
@@ -407,9 +423,12 @@ describe(`highlight intents (V5.5)${SKIP}`, () => {
             '#tab-main [data-anchor-id="pocket/P01_P01__POCKET_D6.50"]');
           const stale = document.querySelector(
             '#tab-main [data-anchor-id=${JSON.stringify(POCKET_ANCHOR)}]');
+          const part = document.querySelector(
+            '#tab-main [data-anchor-id="part/P01_P01"]');
           return (!renamed || !renamed.hasAttribute('data-agent-highlight')) &&
-            (!stale || !stale.hasAttribute('data-agent-highlight')); })()`,
-      "renamed/stale pocket not decorated", 12000);
+            (!stale || !stale.hasAttribute('data-agent-highlight')) &&
+            (!part || !part.hasAttribute('data-agent-highlight')); })()`,
+      "renamed/stale pocket + part shape not decorated", 12000);
     expect(pageExceptions).toEqual([]);
   }, 60000);
 });

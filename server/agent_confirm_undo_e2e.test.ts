@@ -254,15 +254,17 @@ const approvalCard = () =>
     return c ? { id: c.dataset.approvalId, text: c.textContent } : null; })()`);
 
 async function waitApproval(tool: string, jobDir: string): Promise<any> {
-  // Match THIS leg's card by job dir (the card meta names
-  // job_dir): a previous leg's expired/decided card can linger
+  // Match THIS leg's card by job NAME (v429approvalcards:
+  // cards show the job name + argument values, never the full
+  // path): a previous leg's expired/decided card can linger
   // in the DOM until the next panel poll, and clicking it
   // approves nothing (v428confirmundoflake).
+  const jobName = jobDir.split("/").pop()!;
   return waitFor(
     `(() => { const tool = ${JSON.stringify(tool)};
-      const jobDir = ${JSON.stringify(jobDir)};
+      const jobName = ${JSON.stringify(jobName)};
       for (const c of document.querySelectorAll('.agent-panel-approval')) {
-        if (c.textContent.includes(tool) && c.textContent.includes(jobDir)) {
+        if (c.textContent.includes(tool) && c.textContent.includes(jobName)) {
           return { id: c.dataset.approvalId, text: c.textContent };
         }
       }
@@ -411,6 +413,38 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       const card = await waitApproval("guides", jobDir);
       expect(card.id).toBeTruthy();
       expect(card.text).toContain("confirm");
+      // Human card (v429approvalcards): job name + argument
+      // values + local-time expiry; no session UUID, no full
+      // path, no arg-names-only list, no ISO-UTC expiry.
+      const jobName = jobDir.split("/").pop()!;
+      expect(card.text).toContain(jobName);
+      expect(card.text).toContain(`jobDir = ${jobName}`);
+      expect(card.text).not.toContain(jobDir);
+      expect(card.text).not.toMatch(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+      expect(card.text).not.toContain("args:");
+      expect(card.text).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+      expect(card.text).toMatch(/expires \d{1,2}:\d{2}/);
+      // Pinned at the top of the panel, above highlights/
+      // threads/undo/activity, in view (v429approvalcards).
+      const placement = await evalJs(`(() => {
+        const c = document.querySelector(
+          '.agent-panel-approval[data-approval-id="${card.id}"]');
+        const sec = document.getElementById('agent-panel-approvals');
+        const hi = document.getElementById('agent-panel-highlights');
+        if (!c || !sec || !hi) return null;
+        const r = c.getBoundingClientRect();
+        return {
+          inApprovals: sec.contains(c),
+          beforeHighlights: !!(sec.compareDocumentPosition(hi) &
+            Node.DOCUMENT_POSITION_FOLLOWING),
+          top: r.top, bottom: r.bottom, vh: window.innerHeight,
+        };
+      })()`);
+      expect(placement?.inApprovals).toBe(true);
+      expect(placement?.beforeHighlights).toBe(true);
+      expect(placement?.top).toBeGreaterThanOrEqual(0);
+      expect(placement?.bottom).toBeLessThanOrEqual(placement?.vh);
       // Blocked: client still running, job untouched.
       await sleep(600);
       expect(run.exited()).toBe(false);
@@ -422,6 +456,9 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(pendingApproval?.tier).toBe("confirm");
       expect(pendingApproval?.binding).toBeTruthy();
       expect(pendingApproval?.session_id).toBeTruthy();
+      expect(pendingApproval?.job_name).toBe(jobName);
+      expect(pendingApproval?.argument_values).toContainEqual(
+        { key: "jobDir", value: jobName });
 
       await evalJs(
         `document.querySelector('.agent-panel-approval[data-approval-id="${card.id}"] [data-action="approve"]').click()`,
@@ -445,6 +482,13 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
         `!!document.querySelector('.agent-panel-undo[data-undo-id="${entry.undo_id}"]')`,
         "panel undo button",
       );
+      // Undo row is human too: job name + local time, no
+      // full path / ISO-UTC (v429approvalcards).
+      const undoText = await evalJs(
+        `document.querySelector('.agent-panel-undo[data-undo-id="${entry.undo_id}"]').textContent`);
+      expect(undoText).toContain(jobName);
+      expect(undoText).not.toContain(jobDir);
+      expect(undoText).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
       await evalJs(
         `document.querySelector('.agent-panel-undo[data-undo-id="${entry.undo_id}"] [data-action="undo"]').click()`,
       );

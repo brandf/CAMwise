@@ -148,6 +148,57 @@ describe("panel approval rendezvous", () => {
   });
 });
 
+describe("approval card human values + no-change undo (v429approvalcards)", () => {
+  test("pending approval carries argument VALUES, paths as basenames, no confirm flag", async () => {
+    const pending = requestPanelApproval({
+      tool: "plan", sessionId: "294dc74a-6ea1-4096-8d10-6b2ee65df73a",
+      client: CLIENT, jobDir: join(scratch, "jobs", "live-planned"),
+      arguments: {
+        step: "/home/hatch/work/input.step",
+        out: "/home/hatch/work/jobs/live-planned",
+        material: "300x170x12", only: ["drill", "pocket"],
+        minTool: 3.175, confirm: true,
+        program: "x".repeat(400),
+      },
+      timeoutMs: 10000,
+    });
+    const req = listPendingApprovals()[0]! as any;
+    expect(req.argument_values).toContainEqual({ key: "step", value: "input.step" });
+    expect(req.argument_values).toContainEqual({ key: "out", value: "live-planned" });
+    expect(req.argument_values).toContainEqual({ key: "material", value: "300x170x12" });
+    expect(req.argument_values).toContainEqual({ key: "only", value: "drill, pocket" });
+    expect(req.argument_values).toContainEqual({ key: "minTool", value: "3.175" });
+    expect(req.argument_values.map((a: any) => a.key)).not.toContain("confirm");
+    const joined = JSON.stringify(req.argument_values);
+    expect(joined).not.toContain("/home/hatch");
+    expect(joined.length).toBeLessThan(600);
+    decideApproval(req.id, "deny", req.binding);
+    expect(await asyncErrorName(pending)).toBe("confirmation_denied");
+  });
+
+  test("undo not offered when the call wrote nothing (failed/no-op)", () => {
+    const id = snapshotForUndo({
+      tool: "sendDesignToJobPrep", sessionId: "s1", client: CLIENT, jobDir,
+    });
+    finalizeUndo(id); // handler failed before writing: tree unchanged
+    expect(listUndoable()).toEqual([]);
+    const fresh = join(scratch, "never-created");
+    const id2 = snapshotForUndo({
+      tool: "sendDesignToJobPrep", sessionId: "s1", client: CLIENT,
+      jobDir: fresh,
+    });
+    finalizeUndo(id2);
+    expect(listUndoable()).toEqual([]);
+    // A call that did write is still offered.
+    const id3 = snapshotForUndo({
+      tool: "guides", sessionId: "s1", client: CLIENT, jobDir,
+    });
+    writeFileSync(join(jobDir, "new.txt"), "created\n");
+    finalizeUndo(id3);
+    expect(listUndoable().map((u) => u.id)).toEqual([id3]);
+  });
+});
+
 describe("undo snapshot/restore", () => {
   test("byte-equal restore, activity.jsonl excepted; repeat refused", () => {
     const before = hashJobTree(jobDir);
