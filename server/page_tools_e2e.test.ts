@@ -29,6 +29,12 @@
 //     same parts/layers/tool-plan/layout/material/flags and
 //     file list. A setField on a tab where the control is
 //     not rendered refuses page_control_not_rendered by name.
+//   - v429pagecontrol: that refusal lands BEFORE any approval
+//     card (no approval wasted), with the true remedy — on
+//     Job prep viewing a completed job (Setup form behind
+//     Edit options) it names Edit options, never "navigate
+//     to job-prep" while already there; on another tab it
+//     names navigating to the control's tab.
 //
 // E2E LEG (Brandon Dec 23): real server + headless Chromium +
 // external MCP client (probe --script, stdio), bench
@@ -166,6 +172,32 @@ async function approveCard(id: string): Promise<void> {
   await evalJs(
     `document.querySelector('.agent-panel-approval[data-approval-id="${id}"] [data-action="approve"]').click()`,
   );
+}
+
+/** Await a probe that must refuse WITHOUT an approval card:
+ * if a card appears, deny it (cleanup) and return it so the
+ * caller can assert none was offered. */
+async function probeNoApproval(run: ProbeRun): Promise<{ card: any; lines: any[] }> {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const card = await evalJs(
+      `(() => { const c = document.querySelector('.agent-panel-approval');
+        return c ? { id: c.dataset.approvalId, text: c.textContent } : null; })()`,
+    ).catch(() => null);
+    if (card) {
+      await evalJs(
+        `document.querySelector('.agent-panel-approval[data-approval-id="${card.id}"] [data-action="deny"]').click()`,
+      ).catch(() => null);
+      const { lines } = await run.done;
+      return { card, lines };
+    }
+    if (run.exited()) {
+      const { lines } = await run.done;
+      return { card: null, lines };
+    }
+    await sleep(200);
+  }
+  throw new Error("probe neither finished nor offered an approval card");
 }
 
 const fieldValue = (name: string) =>
@@ -444,20 +476,22 @@ describe("page navigation/automation tools (V5.6)", () => {
   );
 
   test.skipIf(!HAVE_BENCH)(
-    "setField where control not rendered refuses page_control_not_rendered by name",
+    "setField where control not rendered refuses before approval, navigate remedy",
     async () => {
       const nav = await probeCall("nav-jobs2",
         { name: "pageNavigate", arguments: { tab: "jobs" } });
       expect(nav.ok).toBe(true);
+      // Let a heartbeat report the Jobs tab before proposing.
+      await sleep(2500);
       const run = spawnProbe("set-wrong-tab", [
         { name: "pageSetField", arguments: { control: "material", value: MATERIAL, confirm: true } },
       ]);
-      const card = await waitApproval("pageSetField");
-      await approveCard(card.id);
-      const { lines } = await run.done;
+      const { card, lines } = await probeNoApproval(run);
+      expect(card).toBeNull();
       const call = lines.find((l: any) => l.tool === "pageSetField");
       expect(call?.ok).toBe(false);
       expect(call?.structured?.error).toBe("page_control_not_rendered");
+      expect(call?.structured?.message).toContain("navigate to job-prep");
       const back = await probeCall("nav-back2",
         { name: "pageNavigate", arguments: { tab: "job-prep" } });
       expect(back.ok).toBe(true);
@@ -466,6 +500,70 @@ describe("page navigation/automation tools (V5.6)", () => {
       // Fields survive the tab round-trip (form re-renders from
       // retained options only after a run; re-set for plan leg
       // is the next test's job if cleared).
+    },
+    120000,
+  );
+
+  test.skipIf(!HAVE_BENCH)(
+    "setField on Job prep Result (Setup behind Edit options) refuses before approval, Edit-options remedy",
+    async () => {
+      // Open the completed bench job: Result view, run form
+      // collapsed to the summary bar (material not rendered).
+      await evalJs(`document.getElementById('tab-job-prep')?.click()`);
+      await evalJs(`location.hash = '#job=20261223-170000-pagetools-bench'`);
+      {
+        const deadline = Date.now() + 20000;
+        let diag: any = null;
+        for (;;) {
+          diag = await evalJs(`({ hash: location.hash,
+            edit: !!document.querySelector('[data-role="edit-options"]'),
+            material: !!document.querySelector('[name="material"]'),
+            status: document.querySelector('[data-role="status-line"]')?.textContent ?? null,
+            body: document.querySelector('#tab-main')?.textContent?.slice(0, 300) ?? null })`);
+          if (diag.edit && !diag.material) break;
+          if (Date.now() > deadline) {
+            throw new Error(`collapsed Setup summary bar never rendered: ${JSON.stringify(diag)}`);
+          }
+          await sleep(250);
+        }
+      }
+      expect(await currentTab()).toBe("tab-job-prep");
+      const summaryBefore = await evalJs(
+        `document.querySelector('[data-role="form-summary"]')?.textContent ?? null`);
+      // Let a heartbeat report the collapsed form.
+      await sleep(2500);
+      const run = spawnProbe("set-collapsed", [
+        { name: "pageSetField", arguments: { control: "material", value: "111x222x9", confirm: true } },
+      ]);
+      const { card, lines } = await probeNoApproval(run);
+      expect(card).toBeNull();
+      const call = lines.find((l: any) => l.tool === "pageSetField");
+      expect(call?.ok).toBe(false);
+      expect(call?.structured?.error).toBe("page_control_not_rendered");
+      expect(call?.structured?.message).toContain("Edit options");
+      expect(call?.structured?.message).not.toContain("navigate to job-prep");
+      // Nothing written: still collapsed, summary unchanged.
+      expect(await evalJs(`!!document.querySelector('[name="material"]')`))
+        .toBe(false);
+      expect(await evalJs(
+        `document.querySelector('[data-role="form-summary"]')?.textContent ?? null`))
+        .toBe(summaryBefore);
+      // Rendered-control path unchanged: expand, then the
+      // approval card is offered and approve applies.
+      await evalJs(
+        `document.querySelector('[data-role="edit-options"]').click()`);
+      await waitFor(`!!document.querySelector('[name="material"]')`,
+        "expanded run form");
+      await sleep(2500);
+      const rendered = spawnProbe("set-expanded", [
+        { name: "pageSetField", arguments: { control: "material", value: MATERIAL, confirm: true } },
+      ]);
+      const approve = await waitApproval("pageSetField");
+      await approveCard(approve.id);
+      const done = await rendered.done;
+      expect(done.lines.find((l: any) => l.tool === "pageSetField")?.ok)
+        .toBe(true);
+      expect(await fieldValue("material")).toBe(MATERIAL);
     },
     120000,
   );

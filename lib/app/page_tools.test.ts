@@ -38,6 +38,14 @@
 //     page_unavailable (stale state is never served as fact).
 //   - Page-reported state is sanitized server-side: known
 //     tabs/fields only, strings capped + control-stripped.
+//   - v429pagecontrol: pageSetField on a control the fresh
+//     heartbeat does not report rendered (Result view, Setup
+//     form behind Edit options; or another tab) refuses
+//     page_control_not_rendered BEFORE approval/publish with
+//     the true remedy (Edit options on Job prep, else
+//     navigate to the control's tab) — never "navigate to
+//     job-prep" while already there, no approval wasted. No
+//     fresh heartbeat refuses page_unavailable likewise.
 //   - Five-job replan pins exact (page tools move no plan).
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/page_tools.test.ts
@@ -77,6 +85,16 @@ async function errorName(promise: Promise<unknown>): Promise<string> {
     await promise;
   } catch (e) {
     if (e instanceof CamwiseError) return e.errorName;
+    throw e;
+  }
+  throw new Error("expected a named refusal, call succeeded");
+}
+
+async function errorOf(promise: Promise<unknown>): Promise<CamwiseError> {
+  try {
+    await promise;
+  } catch (e) {
+    if (e instanceof CamwiseError) return e;
     throw e;
   }
   throw new Error("expected a named refusal, call succeeded");
@@ -340,6 +358,7 @@ describe("command rendezvous", () => {
   });
 
   test("setField + trigger carry normalized args; page refusal named through", async () => {
+    recordPageState(STATE);
     const set = callPageTool("pageSetField",
       { control: "control/material", value: "300x170x12", confirm: true },
       SESSION);
@@ -354,6 +373,40 @@ describe("command rendezvous", () => {
       message: "Run is disabled", state: STATE,
     });
     expect(await errorName(trigger)).toBe("page_action_unavailable");
+  });
+
+  test("setField unrendered on Job prep (Setup behind Edit options) refuses pre-publish, true remedy", async () => {
+    recordPageState({ ...STATE, fields: {} });
+    const err = await errorOf(callPageTool("pageSetField",
+      { control: "material", value: "300x170x12", confirm: true }, SESSION));
+    expect(err.errorName).toBe("page_control_not_rendered");
+    expect(err.message).toContain("Edit options");
+    expect(err.message).not.toContain("navigate to job-prep");
+    expect(listPendingPageCommands()).toEqual([]);
+  });
+
+  test("setField unrendered on another tab refuses pre-publish, navigate remedy", async () => {
+    recordPageState({ ...STATE, tab: "jobs", fields: {} });
+    const err = await errorOf(callPageTool("pageSetField",
+      { control: "material", value: "300x170x12", confirm: true }, SESSION));
+    expect(err.errorName).toBe("page_control_not_rendered");
+    expect(err.message).toContain("navigate to job-prep");
+    expect(listPendingPageCommands()).toEqual([]);
+    recordPageState(STATE);
+    const designErr = await errorOf(callPageTool("pageSetField",
+      { control: "design_source", value: "/x/a.design", confirm: true },
+      SESSION));
+    expect(designErr.errorName).toBe("page_control_not_rendered");
+    expect(designErr.message).toContain("navigate to design");
+    expect(listPendingPageCommands()).toEqual([]);
+  });
+
+  test("setField with no fresh heartbeat refuses page_unavailable pre-publish", async () => {
+    const err = await errorOf(callPageTool("pageSetField",
+      { control: "material", value: "300x170x12", confirm: true }, SESSION));
+    expect(err.errorName).toBe("page_unavailable");
+    expect(err.message).toContain("no fresh page heartbeat");
+    expect(listPendingPageCommands()).toEqual([]);
   });
 
   test("forged result binding refuses page_result_forged fail-closed", async () => {
