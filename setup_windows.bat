@@ -4,11 +4,13 @@ REM Requires: Bun (bun.sh) on PATH. No Python, no admin rights needed.
 REM
 REM What it does:
 REM   1. checks bun is on PATH
-REM   2. runs bun install — pulls the whole dependency tree:
-REM        occt-wasm (STEP reading; ships as a WASM payload, no
-REM        separate download), three (the 3D view), webgpu (the
+REM   2. runs bun scripts/setup.ts — bun install pulls the whole
+REM        pinned dependency tree: occt-wasm (STEP reading; ships
+REM        as a WASM payload, no separate download), brepjs
+REM        (design programs), three (the 3D view), webgpu (the
 REM        Dawn native binary the headless sim runs on), plus the
-REM        TypeScript toolchain
+REM        TypeScript toolchain — then verifies brepjs + kernel
+REM        init (preflight)
 REM   3. smoke-tests the classifier on the synthetic test part
 REM      (expect: 8 layers, 1 flag, Plan A 1 tool / 0 changes / 4.1 min)
 REM
@@ -27,10 +29,10 @@ if errorlevel 1 (
 )
 bun --version
 echo.
-echo Installing dependencies (occt-wasm + three + Dawn) ...
-bun install
+echo Installing dependencies (occt-wasm + brepjs + three + Dawn) ...
+bun scripts\setup.ts
 if errorlevel 1 (
-  echo bun install failed — check the error above and re-run.
+  echo setup failed — check the error above and re-run.
   pause
   exit /b 1
 )

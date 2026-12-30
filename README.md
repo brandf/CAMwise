@@ -25,8 +25,14 @@ job at all.
 The V4 way in: one command starts the local website; the CLI path
 below it still works unchanged.
 
-1. First run only: clone the repo, then `bun install` (installs
-   the one dependency, `occt-wasm`, plus the dev tools). Then
+1. First run only: clone the repo, then `bun scripts/setup.ts`
+   (runs `bun install` for the pinned dependencies — `occt-wasm`,
+   `brepjs` for design programs, `three`, `webgpu`, plus the dev
+   tools — and verifies brepjs + kernel init; `--check-only`
+   verifies without installing). A tree whose install is stale
+   or missing `brepjs` still runs init/plan/MCP read tools, and
+   design commands refuse by name (`design_dependency_missing`)
+   with this remedy. Then
    `bun camwise.ts init` copies the example machine / tool /
    clamp / preferences libraries into your home dir (`MLDXF_HOME`,
    else `%APPDATA%\multi_layer_dxf` on Windows, else

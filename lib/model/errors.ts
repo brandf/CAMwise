@@ -99,6 +99,12 @@ export type CamwiseErrorName =
   | "design_program_invalid"
   | "design_solid_invalid"
   | "design_kernel_conflict"
+  // Clean first-run (v429brepfirstrun): brepjs is a
+  // design-only dependency, loaded lazily — absent/stale
+  // install refuses design entry points by this name with
+  // the bun install / setup remedy, while non-design entry
+  // points (init, MCP tools/list/readJob, plan) never load it.
+  | "design_dependency_missing"
   // Design tab (V5.8a, lib/app/design_tab.ts): a source that
   // is neither a .brep.ts program nor a STEP refuses by name;
   // a corrupt stored selection surfaces named, never invented.

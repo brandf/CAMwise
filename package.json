@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint:layers": "bun scripts/check-layer-imports.ts",
     "check": "bun run lint:layers && bun run typecheck",
-    "test": "bun test"
+    "test": "bun test",
+    "setup": "bun scripts/setup.ts"
   }
 }

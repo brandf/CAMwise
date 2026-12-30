@@ -12,6 +12,17 @@
 // (classify -> orient -> layout -> plan); design/ never
 // reaches into pipeline/ itself.
 //
+// Lazy dependency (v429brepfirstrun): brepjs is loaded by
+// dynamic import on first design use, never statically —
+// the CLI/MCP entry chains reach this module through
+// design_edit/design_handoff, and a static import made
+// even `camwise init` die raw ("Cannot find package
+// 'brepjs'") on a stale install missing the design-only
+// dependency. Non-design entry points work without brepjs;
+// design entry points refuse design_dependency_missing
+// with the install remedy. preflightDesign() is the setup
+// verification (scripts/setup.ts).
+//
 // Kernel ownership — single occt-wasm instance: kernel/
 // owns init (createKernel, the quiet-print factory).
 // design/ registers brepjs's OcctWasmAdapter over that same
@@ -45,18 +56,91 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import {
-  OcctWasmAdapter,
-  exportSTEP,
-  getSolids,
-  isValidSolid,
-  registerKernel,
-  shape,
-  type Solid,
-} from "brepjs";
+import { dirname, join, resolve } from "node:path";
+import type { Solid } from "brepjs";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { CamwiseError } from "../model/index.ts";
+
+/** The brepjs module, loaded lazily (see header). Type-only
+ * references above are erased; the runtime import happens
+ * in loadBrep() on first design use. */
+type BrepModule = typeof import("brepjs");
+
+let brepPromise: Promise<BrepModule> | null = null;
+
+/** The pinned brepjs version from the shipped package.json
+ * (design/ sits at lib/design/, the repo root two levels
+ * up), for remedy messages; null when unreadable. */
+function pinnedBrepVersion(): string | null {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf-8"),
+    ) as { dependencies?: Record<string, string> };
+    return pkg.dependencies?.brepjs ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The named refusal for an absent/unloadable brepjs —
+ * remedy included, never raw module-not-found and never
+ * design_program_invalid (the program is not at fault). */
+function dependencyMissing(detail: string): CamwiseError {
+  const pin = pinnedBrepVersion();
+  return new CamwiseError(
+    "design_dependency_missing",
+    `brepjs${pin ? ` ${pin}` : ""} (the design-program dependency, ` +
+      `pinned in package.json) is not installed or not loadable: ${detail}. ` +
+      "Design programs need it; non-design commands (init, plan, MCP " +
+      "readJob/tools) work without it. Remedy: run `bun install` in the " +
+      "CAMwise repo root — or `bun scripts/setup.ts`, which installs the " +
+      "pinned dependencies and verifies brepjs + kernel init — then retry.",
+    1,
+  );
+}
+
+/** True when a failure is the missing/mismatched brepjs
+ * install rather than the program: module resolution for
+ * brepjs itself, or a program that resolved a DIFFERENT
+ * brepjs copy whose kernel was never registered (the Dec 29
+ * "brepjs kernel not initialized" misreport). */
+function isDependencyFailure(e: unknown): boolean {
+  const message = e instanceof Error ? e.message : String(e);
+  return /cannot find (package|module) ['"]?brepjs/i.test(message) ||
+    /brepjs kernel not initialized/i.test(message) ||
+    /no kernel (is )?registered/i.test(message);
+}
+
+/** Load brepjs once, lazily. A failed load is not cached:
+ * after `bun install` the next design call retries. */
+function loadBrep(): Promise<BrepModule> {
+  brepPromise ??= import("brepjs").catch((e: unknown) => {
+    brepPromise = null;
+    throw dependencyMissing(e instanceof Error ? e.message : String(e));
+  });
+  return brepPromise;
+}
+
+/** The installed brepjs version, read from the resolved
+ * package's own package.json; null when not determinable. */
+function installedBrepVersion(): string | null {
+  try {
+    let dir = dirname(Bun.resolveSync("brepjs", import.meta.url));
+    for (let i = 0; i < 6; i++) {
+      const candidate = join(dir, "package.json");
+      if (existsSync(candidate)) {
+        const pkg = JSON.parse(readFileSync(candidate, "utf-8")) as {
+          name?: string; version?: string;
+        };
+        if (pkg.name === "brepjs") return pkg.version ?? null;
+      }
+      dir = dirname(dir);
+    }
+  } catch {
+    /* resolution failure is reported by loadBrep */
+  }
+  return null;
+}
 
 /** Options for runProgram. */
 export interface RunProgramOptions {
@@ -136,7 +220,10 @@ function conflict(message: string): CamwiseError {
  * kernel — exactly once, over exactly one occt-wasm
  * instance. A second, different kernel is refused by name;
  * so is reusing a registered kernel its owner disposed. */
-async function ensureKernel(offered: Kernel | undefined): Promise<Kernel> {
+async function ensureKernel(
+  brep: BrepModule,
+  offered: Kernel | undefined,
+): Promise<Kernel> {
   if (registered !== null) {
     if (offered !== undefined && offered !== registered.kernel) {
       throw conflict(
@@ -154,14 +241,14 @@ async function ensureKernel(offered: Kernel | undefined): Promise<Kernel> {
     return registered.kernel;
   }
   const kernel = offered ?? (await createKernel());
-  const adapter = OcctWasmAdapter.fromKernel(kernel.raw);
+  const adapter = brep.OcctWasmAdapter.fromKernel(kernel.raw);
   if (adapter.retainedKernelOwner !== kernel.raw) {
     throw conflict(
       "brepjs adapter did not retain the CAMwise kernel as its owner; " +
         "refusing a registration that could outlive the kernel",
     );
   }
-  registerKernel("occt-wasm", adapter);
+  brep.registerKernel("occt-wasm", adapter);
   registered = { kernel, owned: offered === undefined };
   return kernel;
 }
@@ -178,6 +265,26 @@ export function disposeDesignKernel(): boolean {
   registered = null;
   kernel[Symbol.dispose]();
   return true;
+}
+
+/** Setup preflight (v429brepfirstrun): load brepjs and
+ * register it over the one CAMwise kernel, proving the
+ * design loop can run — scripts/setup.ts runs this after
+ * `bun install`, and `--check-only` runs it alone. Absent
+ * brepjs refuses design_dependency_missing with the remedy.
+ * A registration this call created is released again, so
+ * preflight leaves process state as it found it. */
+export async function preflightDesign(): Promise<{
+  ok: true;
+  brepjs_version: string;
+  kernel: "registered";
+}> {
+  const brep = await loadBrep();
+  const createdRegistration = registered === null;
+  await ensureKernel(brep, undefined);
+  const version = installedBrepVersion() ?? pinnedBrepVersion() ?? "unknown";
+  if (createdRegistration) disposeDesignKernel();
+  return { ok: true, brepjs_version: version, kernel: "registered" };
 }
 
 function programInvalid(programPath: string, detail: string): CamwiseError {
@@ -201,7 +308,10 @@ async function runProgramInner(
   options: RunProgramOptions,
 ): Promise<RunProgramResult> {
   const absProgram = resolve(programPath);
-  const kernel = await ensureKernel(options.kernel);
+  // Dependency first: absent brepjs refuses by name before
+  // the program is even read — never design_program_invalid.
+  const brep = await loadBrep();
+  const kernel = await ensureKernel(brep, options.kernel);
   if (!existsSync(absProgram)) {
     throw programInvalid(absProgram, "program file not found");
   }
@@ -242,6 +352,13 @@ async function runProgramInner(
     }
   } catch (e) {
     if (e instanceof CamwiseError) throw e;
+    if (isDependencyFailure(e)) {
+      throw dependencyMissing(
+        `design program ${absProgram} could not load brepjs ` +
+          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
+          "must resolve the CAMwise repo's own brepjs install",
+      );
+    }
     throw programInvalid(
       absProgram,
       `failed to load: ${e instanceof Error ? e.message : String(e)}`,
@@ -259,6 +376,13 @@ async function runProgramInner(
     returned = await (build as () => unknown)();
   } catch (e) {
     if (e instanceof CamwiseError) throw e;
+    if (isDependencyFailure(e)) {
+      throw dependencyMissing(
+        `design program ${absProgram} hit an unregistered brepjs kernel ` +
+          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
+          "resolved a different brepjs copy than the CAMwise repo's",
+      );
+    }
     throw programInvalid(
       absProgram,
       `build threw: ${e instanceof Error ? e.message : String(e)}`,
@@ -278,7 +402,7 @@ async function runProgramInner(
     }
     let solids: Solid[];
     try {
-      solids = getSolids(returned as Solid);
+      solids = brep.getSolids(returned as Solid);
     } catch (e) {
       throw solidInvalid(
         absProgram,
@@ -288,7 +412,7 @@ async function runProgramInner(
     if (solids.length !== 1) {
       let kind = "shape";
       try {
-        kind = shape(returned as Solid).describe().kind;
+        kind = brep.shape(returned as Solid).describe().kind;
       } catch {
         /* empty shape: describe itself refuses */
       }
@@ -301,17 +425,17 @@ async function runProgramInner(
     const solid = solids[0]!;
     let described;
     try {
-      described = shape(solid).describe();
+      described = brep.shape(solid).describe();
     } catch (e) {
       throw solidInvalid(
         absProgram,
         `solid does not describe (${e instanceof Error ? e.message : String(e)})`,
       );
     }
-    if (!described.valid || !isValidSolid(solid)) {
+    if (!described.valid || !brep.isValidSolid(solid)) {
       throw solidInvalid(absProgram, "solid fails BRepCheck validity");
     }
-    const volume = shape(solid).volume();
+    const volume = brep.shape(solid).volume();
     if (!Number.isFinite(volume) || volume <= 0) {
       throw solidInvalid(absProgram, `solid volume is ${volume} mm^3, not positive`);
     }
@@ -325,7 +449,7 @@ async function runProgramInner(
     }
 
     // Verify 2: STEP export succeeds.
-    const exported = exportSTEP(solid);
+    const exported = brep.exportSTEP(solid);
     if (!exported.ok) {
       throw solidInvalid(
         absProgram,
@@ -431,6 +555,16 @@ async function runProgramInner(
       part_name: partName,
       ...(mesh ? { mesh } : {}),
     };
+  } catch (e) {
+    if (e instanceof CamwiseError) throw e;
+    if (isDependencyFailure(e)) {
+      throw dependencyMissing(
+        `design program ${absProgram} hit an unregistered brepjs kernel ` +
+          `(${e instanceof Error ? e.message : String(e)}) — the program ` +
+          "resolved a different brepjs copy than the CAMwise repo's",
+      );
+    }
+    throw e;
   } finally {
     // The build contract is a fresh solid per run; free its
     // arena slot. Best-effort: a dispose failure must not
