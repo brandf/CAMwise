@@ -1,4 +1,4 @@
-/* mldxf web UI (V2.6) — libraries + machine setup.
+/* CAMwise web UI — libraries + machine setup.
  *
  * Plain HTML + vanilla JS, no build step, no external resources.
  * The UI talks to the server API only (V2_SCOPE.md §5.2/§5.4): it
@@ -449,7 +449,7 @@ function renderToolsTab(container: HTMLElement): void {
       body.appendChild(el("p", {
         class: "muted",
         text: "A plan that needs a tool you do not own is flagged, not " +
-          "dropped — the inventory is advisory in V2.",
+          "dropped — the inventory is advisory: it flags, it never changes the plan.",
       }));
     }
 
@@ -749,7 +749,7 @@ function renderClampsMachineTab(container: HTMLElement): void {
     mgrid.appendChild(labeled("Name", nameInput));
     mgrid.appendChild(labeled("Bed width (mm)", bedW));
     mgrid.appendChild(labeled("Bed depth (mm)", bedD));
-    mgrid.appendChild(labeled("Controller", controllerInput, "informational in V2"));
+    mgrid.appendChild(labeled("Controller", controllerInput, "informational only"));
     mgrid.appendChild(labeled("Default material", materialInput, null, "Sheet size, WxDxT in mm — blank for none"));
     mgrid.appendChild(labeled("Post processor", postSel, null, "The in-house post this machine uses is `camwise gcode` — unless a job or --post says otherwise"));
     mfs.appendChild(mgrid);
@@ -770,7 +770,7 @@ function renderClampsMachineTab(container: HTMLElement): void {
       }));
     }
     const tfs = el("fieldset");
-    tfs.appendChild(el("legend", { text: "T-track slots (a simple list — no drawing editor in V2)" }));
+    tfs.appendChild(el("legend", { text: "T-track slots (edit the list directly)" }));
     const tgrid = el("div", { class: "form-grid" });
     const slotWidthInput = numInput(tt.slot_width_mm); slotWidthInput.name = "slot_width_mm";
     const ttPlaceholder = checkInput(tt.placeholder === true);
@@ -1248,7 +1248,7 @@ function renderPreferencesTab(container: HTMLElement): void {
     }
     bound.push(() => input.dispatchEvent(new Event("change")));
     const lab = el("label", { text: label });
-    if (disabled) lab.appendChild(el("span", { class: "tag-fixed", text: "(fixed in V2)" }));
+    if (disabled) lab.appendChild(el("span", { class: "tag-fixed", text: "(fixed)" }));
     if (hint) lab.appendChild(el("span", { class: "hint", text: ` — ${hint}` }));
     wrap.appendChild(lab);
     wrap.appendChild(input);
@@ -1298,8 +1298,8 @@ function renderPreferencesTab(container: HTMLElement): void {
     let grid = section("General", "prefs-general",
       `Clamp margin ${p.clamp_margin_mm} mm · min web ${p.web_min_mm} mm · ` +
       `smallest tool ${p.min_tool_mm} mm · two-sided ${p.two_sided ? "on" : "off"}`);
-    field(grid, { label: "Clamp margin (mm)", kind: "num", get: () => p.clamp_margin_mm, set: (v) => { p.clamp_margin_mm = v; }, desc: "V1 default 20 mm. Clearance kept free around the sheet edge so clamps have somewhere to sit." });
-    field(grid, { label: "Minimum web (mm)", kind: "num", get: () => p.web_min_mm, set: (v) => { p.web_min_mm = v; }, desc: "V1 default 5 mm. Narrowest strip of material left between two cutouts." });
+    field(grid, { label: "Clamp margin (mm)", kind: "num", get: () => p.clamp_margin_mm, set: (v) => { p.clamp_margin_mm = v; }, desc: "Default 20 mm. Clearance kept free around the sheet edge so clamps have somewhere to sit." });
+    field(grid, { label: "Minimum web (mm)", kind: "num", get: () => p.web_min_mm, set: (v) => { p.web_min_mm = v; }, desc: "Default 5 mm. Narrowest strip of material left between two cutouts." });
     field(grid, { label: "Smallest tool (mm)", kind: "num", get: () => p.min_tool_mm, set: (v) => { p.min_tool_mm = v; }, desc: "The planner never picks an endmill smaller than this." });
     field(grid, { label: "Largest drill (mm)", kind: "num", get: () => p.max_drill_mm,
       // Blank = omit the key: the validator rejects max_drill_mm: null
@@ -1310,7 +1310,7 @@ function renderPreferencesTab(container: HTMLElement): void {
     field(grid, { label: "Pin clearance (mm)", kind: "num", get: () => p.pin_clearance_mm, set: (v) => { p.pin_clearance_mm = v; }, desc: "Extra room around each registration pin." });
     field(grid, { label: "Tolerance (mm)", kind: "num", get: () => p.tol_mm, set: (v) => { p.tol_mm = v; }, desc: "How close is close enough when the pipeline compares measurements." });
     field(grid, { label: "Orientation tie-break (minutes)", kind: "num", get: () => p.orientation_tie_minutes, set: (v) => { p.orientation_tie_minutes = v; }, desc: "If two orientations finish within this many minutes, the simpler one wins." });
-    field(grid, { label: "Two-sided cutting", kind: "bool", get: () => p.two_sided, set: (v) => { p.two_sided = v; }, desc: "Cut both faces of the sheet. Off in V2 — two-sided work is a separate feature." });
+    field(grid, { label: "Two-sided cutting", kind: "bool", get: () => p.two_sided, set: (v) => { p.two_sided = v; }, desc: "Cut both faces of the sheet, registered on the pins below. Leave off for single-sided work." });
     field(grid, { label: "Units", kind: "text", get: () => p.units || "mm", set: () => {}, disabled: true, desc: "Every dimension in this app is in millimetres." });
     field(grid, { label: "Default material", kind: "nullable-text", get: () => p.material, set: (v) => { p.material = v; }, desc: "Sheet size, WxDxT in mm, used when a job does not name one. Blank = none." });
     field(grid, { label: "Inventory mode", kind: "text", get: () => p.inventory_mode || "advisory", set: () => {}, disabled: true, desc: "The tool inventory warns about tools you do not own; it never changes the plan." });

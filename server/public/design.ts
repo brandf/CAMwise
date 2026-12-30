@@ -1,4 +1,4 @@
-/* mldxf Design tab (V5.8a viewer/selector, v428designtab;
+/* CAMwise Design tab (V5.8a viewer/selector, v428designtab;
  * V5.8b edit loop, v428designloop).
  *
  * Agentic-first design surface: load a .brep.ts design
@@ -50,6 +50,7 @@ import type {
     rootEl: HTMLElement | null;
     view: { destroy: () => void; setSelected: (a: string | null) => void } | null;
     bootstrapped: boolean;
+    loading: boolean;
   }
   const state: State = {
     design: null,
@@ -61,7 +62,10 @@ import type {
     rootEl: null,
     view: null,
     bootstrapped: false,
+    loading: false,
   };
+  const EXAMPLE_PROGRAM =
+    "lib/design/programs/container-bottom.brep.ts";
 
   function el<K extends keyof HTMLElementTagNameMap>(
     tag: K, className: string, text: string,
@@ -98,6 +102,8 @@ import type {
   }
 
   async function loadSource(source: string): Promise<void> {
+    state.loading = true;
+    renderInto();
     try {
       const data = await api("POST", "/api/design/load", { source });
       state.design = data.design as DesignLoad;
@@ -110,8 +116,11 @@ import type {
         : "";
     } catch (e) {
       // Named refusal; previous design + selection stay shown.
-      state.error = e instanceof Error ? e.message : String(e);
+      state.error = "Could not load that design — " +
+        (e instanceof Error ? e.message : String(e)) +
+        ". Nothing was changed.";
     }
+    state.loading = false;
     renderInto();
   }
 
@@ -140,14 +149,18 @@ import type {
         source, program, author: "Brandon",
       });
       const edit = data.design_edit;
-      state.editResult =
+      const result =
         `Verified edit committed: ${edit.anchor_id} · ` +
         `${edit.volume_mm3.toFixed(1)} mm³ · layers ` +
         `${edit.cuttability.layers.join(", ")} · STEP ${edit.step_path}`;
       state.error = "";
-      // Reload the committed program: part/mesh/editor now
-      // show the new last-good build.
+      // Reload the committed program first: part/mesh/editor
+      // show the new last-good build before the result names
+      // it (a result shown mid-reload would sit beside the
+      // old part facts).
       await loadSource(source);
+      state.editResult = result;
+      renderInto();
       return;
     } catch (e) {
       // Named refusal; the shown design stays the last-good
@@ -218,9 +231,11 @@ import type {
     root.appendChild(el("h2", "", "Design"));
     root.appendChild(el(
       "p", "muted",
-      "Load a .brep.ts design program or a STEP file. Parts carry " +
-      "stable anchors (part/<name>) — selecting one records the " +
-      "selection fact the agent reads too. Viewing and selecting " +
+      "Load a .brep.ts design program you can edit here, or a " +
+      "STEP file to inspect. CAMwise verifies the solid, shows " +
+      "its size and a 3D preview, and can send it to Job Prep " +
+      "when it is ready to cut. Selecting a part records the " +
+      "selection the agent reads too; viewing and selecting " +
       "never modify a job."));
 
     const form = el("div", "design-load-form", "");
@@ -230,6 +245,7 @@ import type {
     input.size = 64;
     input.setAttribute("data-role", "design-source");
     input.name = "design_source";
+    input.placeholder = "path/to/part.brep.ts or path/to/part.step";
     input.value = state.design?.source ?? state.selection?.source ?? "";
     label.appendChild(input);
     form.appendChild(label);
@@ -256,11 +272,58 @@ import type {
     readout.setAttribute("data-role", "design-selection");
     root.appendChild(readout);
 
-    if (!state.design) return;
+    if (state.loading) {
+      const busy = el(
+        "p", "muted", "Loading and verifying the solid…");
+      busy.setAttribute("data-role", "design-loading");
+      root.appendChild(busy);
+    }
+    if (!state.design) {
+      const empty = el("div", "design-empty", "");
+      empty.setAttribute("data-role", "design-empty");
+      empty.appendChild(el("h3", "", "No design loaded yet"));
+      empty.appendChild(el(
+        "p", "muted",
+        "Paste the path to a .brep.ts design program or a .step " +
+        "file above and choose Load — or start from the bundled " +
+        "example. A program opens in the editor below its " +
+        "verified-solid preview; edits commit only after the " +
+        "new solid verifies and classifies cuttable. A STEP " +
+        "file is read-only here: inspect it, select a part, " +
+        "then send it to Job Prep."));
+      const example = el(
+        "button", "", "Load the bundled example (container Bottom)");
+      example.type = "button";
+      example.setAttribute("data-role", "design-example");
+      example.addEventListener("click", () => {
+        void loadSource(EXAMPLE_PROGRAM);
+      });
+      empty.appendChild(example);
+      root.appendChild(empty);
+      return;
+    }
+
     const design = state.design;
     root.appendChild(el(
       "h3", "",
       `${design.kind === "program" ? "Program" : "STEP"}: ${design.source}`));
+
+    const totalVolume = design.parts.reduce(
+      (sum, part) => sum + part.volume_mm3, 0);
+    const totalFaces = design.parts.reduce(
+      (sum, part) => sum + part.face_count, 0);
+    const status = el(
+      "p", "",
+      `Verified solid: ${design.parts.length} part` +
+      `${design.parts.length === 1 ? "" : "s"} · ` +
+      `${totalVolume.toFixed(1)} mm³ · ${totalFaces} faces. ` +
+      (design.kind === "program"
+        ? "Edit the program below the preview, then Apply — " +
+          "only a verified, cuttable edit replaces this build."
+        : "STEP designs are read-only here; send it to Job " +
+          "Prep to plan the cut."));
+    status.setAttribute("data-role", "design-status");
+    root.appendChild(status);
 
     const list = el("div", "design-parts", "");
     for (const part of design.parts) {
@@ -291,24 +354,55 @@ import type {
     handoffResult.setAttribute("data-role", "design-handoff-result");
     root.appendChild(handoffResult);
 
+    root.appendChild(el("h3", "", "Preview"));
+    const view = el("div", "design-view3d", "");
+    view.setAttribute("data-role", "design-view3d");
+    root.appendChild(view);
+    mountView(view);
+
     if (design.kind === "program") {
+      root.appendChild(el("h3", "", "Program source"));
       root.appendChild(el(
         "p", "muted",
         "Edit the program and Apply: the edit commits only if " +
         "the solid verifies and classifies cuttable — a refused " +
         "edit names its failure and the last-good build stays."));
       const editor = document.createElement("textarea");
-      editor.className = "design-program";
+      editor.className = "design-program field-wide";
+      editor.wrap = "off";
       editor.rows = 18;
       editor.cols = 90;
       editor.spellcheck = false;
       editor.setAttribute("data-role", "design-program");
       editor.name = "design_program";
       editor.value = state.programDraft ?? design.program_text ?? "";
+      const dirty = el("p", "muted", "");
+      dirty.setAttribute("data-role", "design-dirty");
+      const showDirty = () => {
+        const changed =
+          editor.value !== (design.program_text ?? "");
+        dirty.textContent = changed
+          ? "Unsaved draft — the preview above still shows " +
+            "the last verified build. Apply to verify this " +
+            "draft, or Revert to discard it."
+          : "Showing the last verified program text.";
+      };
       editor.addEventListener("input", () => {
         state.programDraft = editor.value;
+        showDirty();
       });
+      showDirty();
       root.appendChild(editor);
+      root.appendChild(dirty);
+      const revert = el("button", "", "Revert draft");
+      revert.type = "button";
+      revert.setAttribute("data-role", "design-revert");
+      revert.addEventListener("click", () => {
+        state.programDraft = null;
+        state.error = "";
+        renderInto();
+      });
+      root.appendChild(revert);
       const apply = el("button", "", "Apply verified edit");
       apply.type = "button";
       apply.setAttribute("data-role", "design-edit-apply");
@@ -319,10 +413,6 @@ import type {
       root.appendChild(result);
     }
 
-    const view = el("div", "design-view3d", "");
-    view.setAttribute("data-role", "design-view3d");
-    root.appendChild(view);
-    mountView(view);
   }
 
   async function bootstrap(): Promise<void> {
