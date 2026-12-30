@@ -85,7 +85,8 @@ import {
 // payload; decisions/undo POST back here and rendezvous with
 // the MCP process through the shared home (confirm_undo.ts).
 import {
-  decideApproval, listPendingApprovals, listUndoable, performUndo,
+  decideApproval, listApprovalOutcomes, listPendingApprovals,
+  listUndoable, performUndo,
 } from "../lib/app/confirm_undo.ts";
 // Anchor model + threads (V5.4a): discussion anchored to a
 // pocket/part/control, stored append-only in the job dir's
@@ -918,7 +919,7 @@ function log(message: string): void {
  * rollups, and the normalized recent entries (cap
  * RECENT_ACTIVITY_CAP, chronological, recent_truncated named
  * when capped; hostile fields sanitized in activity_log.ts,
- * argument keys only, never raw arguments) from
+ * argument keys + human values, never raw arguments) from
  * <jobDir>/activity.jsonl. Jobs with no activity are omitted
  * (the panel's empty state is the honest answer, not a list of
  * quiet jobs); corrupt log lines surface by name in the summary
@@ -997,6 +998,11 @@ async function handleAgentActivity(): Promise<Response> {
       requested_at: a.requested_at,
       expires_at: a.expires_at,
     })),
+    // Finished confirm-tier outcomes (v429paneloutcome),
+    // newest first: the panel banner shows the latest until
+    // dismissed or replaced. Fields already sanitized/capped
+    // in confirm_undo.ts; human values only.
+    outcomes: listApprovalOutcomes(5),
     undoable: listUndoable().slice(0, 20).map((u) => ({
       id: u.id,
       tool: u.tool.slice(0, 128),

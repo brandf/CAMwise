@@ -93,7 +93,9 @@ import {
   callStageTool, mcpToolDescriptors, stageTool, validateStageArgs,
 } from "./libtools.ts";
 import {
-  finalizeUndo, requestPanelApproval, snapshotForUndo,
+  designEditApproval, finalizeUndo, recordApprovalOutcome,
+  requestPanelApproval, snapshotForUndo,
+  type ApprovalArgumentValue,
 } from "./confirm_undo.ts";
 import {
   callPageTool, pageApprovalSummary, pageTool,
@@ -812,6 +814,12 @@ interface ToolCallOutcome {
     decision: "approved" | "denied" | "timeout" | "forged";
     decided_by: "panel";
   };
+  /** Plain-words proposal shown on the approval card, kept
+   * for the panel outcome banner (v429paneloutcome). */
+  approvalSummary?: string | null;
+  /** Card argument values when they differ from the raw
+   * arguments (design edit change, v429designresolve). */
+  approvalArgumentValues?: ApprovalArgumentValue[] | null;
   undoId?: string;
 }
 
@@ -893,6 +901,8 @@ async function callTool(
   // undo before the handler runs. Malformed args and a missing
   // confirm flag refuse before any human is prompted.
   let approval: ToolCallOutcome["approval"];
+  let approvalSummary: string | null = null;
+  let approvalArgumentValues: ApprovalArgumentValue[] | null = null;
   let undoId: string | undefined;
   try {
     if (tool.tier === "confirm" && args["confirm"] === true) {
@@ -909,6 +919,25 @@ async function callTool(
             typeof args.out === "string" ? args.out
         : null;
       let requestId = "";
+      // Outcome-record summary/values (v429paneloutcome):
+      // page/send summaries as on the card; the design-edit
+      // change summary + values from designEditApproval
+      // (v429designresolve), diffed before the edit runs.
+      if (tool.name === "editDesignProgram") {
+        const designEdit = designEditApproval(args.source, args.program);
+        approvalSummary = designEdit.summary;
+        approvalArgumentValues = designEdit.argument_values;
+      } else {
+        approvalSummary = normalizedPageArgs
+          ? pageApprovalSummary(tool.name, normalizedPageArgs)
+          : tool.name === "sendDesignToJobPrep"
+            ? `send design ${String(args.source).split(/[\\/]/).filter(Boolean).pop() ?? String(args.source)} to Job Prep` +
+              `${typeof args.out === "string" ? ` job ${args.out.split(/[\\/]/).filter(Boolean).pop() ?? args.out}` : ""} — ` +
+              "exports the verified STEP, plans the job from it, " +
+              "records program revision + STEP hash provenance; " +
+              "corrupt/unverified refused, no partial job"
+            : null;
+      }
       try {
         const outcome = await requestPanelApproval({
           onRequest: (rid) => { requestId = rid; },
@@ -954,7 +983,8 @@ async function callTool(
           };
           return {
             ...base, response: toolError(id, e.errorName, e.message),
-            error: e.errorName, approval,
+            error: e.errorName, approval, approvalSummary,
+            approvalArgumentValues,
           };
         }
         throw e;
@@ -1048,6 +1078,7 @@ async function callTool(
         : typeof structuredJobDir === "string" ? structuredJobDir
         : null,
       ...(approval ? { approval } : {}),
+      ...(approval ? { approvalSummary, approvalArgumentValues } : {}),
       ...(undoId ? { undoId } : {}),
     };
   } catch (e) {
@@ -1056,6 +1087,7 @@ async function callTool(
     if (undoId) finalizeUndo(undoId);
     const extra = {
       ...(approval ? { approval } : {}),
+      ...(approval ? { approvalSummary, approvalArgumentValues } : {}),
       ...(undoId ? { undoId } : {}),
     };
     if (e instanceof CamwiseError) {
@@ -1366,6 +1398,49 @@ export class McpServerCore {
             // the response stays byte-equal the direct-library
             // summary read after the call.
             return { response: toolResult(id, "readJob", readJobSummary(jobDir)) };
+          }
+        }
+        // Outcome banner record (v429paneloutcome): every
+        // confirm-tier call that reached the panel gate leaves
+        // a finished-outcome record the panel polls, so
+        // approve/deny/fail is visible where Brandon clicked —
+        // including design/page tools with no activity log.
+        // A recorder failure must not rewrite the outcome.
+        if (outcome.approval && outcome.approval.request_id) {
+          try {
+            const structured = (
+              outcome.response as {
+                result?: { structuredContent?: unknown };
+              }).result?.structuredContent;
+            const message = isRecord(structured) &&
+                typeof structured.message === "string"
+              ? structured.message : null;
+            recordApprovalOutcome({
+              id: outcome.approval.request_id,
+              tool: outcome.tool,
+              decision: outcome.approval.decision,
+              outcome: outcome.error === null
+                ? "ok"
+                : outcome.approval.decision === "approved"
+                  ? "error" : "refused",
+              error: outcome.error,
+              message,
+              jobDir: jobDir ?? outcome.resultJobDir ??
+                (typeof outcome.args.jobDir === "string"
+                  ? outcome.args.jobDir
+                  : typeof outcome.args.out === "string"
+                    ? outcome.args.out : null),
+              client: resolved.session.client,
+              arguments: outcome.args,
+              summary: outcome.approvalSummary ?? null,
+              argumentValues: outcome.approvalArgumentValues ?? undefined,
+            });
+          } catch (e) {
+            console.error(
+              `approval_outcome_unwritable: could not record ${outcome.tool} outcome: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            );
           }
         }
         return { response: outcome.response };

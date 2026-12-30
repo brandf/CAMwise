@@ -61,7 +61,18 @@
  * job name + argument VALUES + local-time expiry — no raw
  * session UUID / full path / arg-names-only / ISO-UTC in the
  * primary view; undo rows likewise, offered only when the
- * call wrote state; a feature highlight marks its part shape
+ * call wrote state. Outcome banner (v429paneloutcome, R1
+ * majors 2+3): every confirm-tier outcome — approved+done,
+ * denied, failed with the named error — renders a banner
+ * under the approvals with a plain result + link to the
+ * affected job/tab, persisting until dismissed or replaced
+ * by the next outcome (approving shows running immediately;
+ * the finished record rides the activity payload, so
+ * design/page tools with no activity log still report).
+ * Activity cards/sessions humanized the same way: agent
+ * name, local time, argument values, plain approval
+ * wording — no session UUID / ISO-UTC / arg-name list /
+ * undo UUID. A feature highlight marks its part shape
  * in the 2D layout; an off-tab highlight target is a plain-
  * language note, not a red raw-code error. Never-tier
  * is never offered. Not a click-driven operation tree.
@@ -155,9 +166,10 @@
 "use strict";
 
 import type {
-  AgentActivityEntry, AgentActivityJob, AgentHighlight, AgentPageCommand,
-  AgentPageState, AgentPanelHandle, AgentPanelHostContract,
-  AgentPendingApproval, AgentThread, AgentUndoable,
+  AgentActivityEntry, AgentActivityJob, AgentHighlight, AgentOutcome,
+  AgentPageCommand, AgentPageState, AgentPanelHandle,
+  AgentPanelHostContract, AgentPendingApproval, AgentThread,
+  AgentUndoable,
 } from "./ui-types.ts";
 
 const CamwiseAgentPanelLib = (() => {
@@ -504,7 +516,16 @@ const CamwiseAgentPanelLib = (() => {
       class: "agent-panel-approvals",
       "aria-label": "Pending approvals",
     });
-    aside.append(resize, header, approvalsSection,
+    // Outcome section (v429paneloutcome): directly under the
+    // approvals, above highlights/threads/activity — the
+    // result of the click Brandon just made, never below the
+    // fold under stacked undo rows.
+    const outcomesSection = el("section", {
+      id: "agent-panel-outcomes",
+      class: "agent-panel-outcomes",
+      "aria-label": "Latest agent outcome",
+    });
+    aside.append(resize, header, approvalsSection, outcomesSection,
       highlightsSection, threadsSection, body);
     for (const [name, value] of Object.entries(cfg.themeVars)) {
       aside.style.setProperty(name, value);
@@ -570,6 +591,33 @@ const CamwiseAgentPanelLib = (() => {
     let lastJobs: AgentActivityJob[] = [];
     let pendingApprovals: AgentPendingApproval[] = [];
     let undoable: AgentUndoable[] = [];
+    let outcomes: AgentOutcome[] = [];
+    /** Immediate click acknowledgement (running / denied /
+     * undoing), replaced by the server outcome record for
+     * the same approval id when the call finishes. */
+    let localOutcome: {
+      id: string; tool: string; jobName: string | null;
+      summary: string | null;
+      argumentValues: { key: string; value: string }[];
+      state: "running" | "denied" | "done" | "failed";
+      detail: string | null; createdMs: number;
+    } | null = null;
+    let outcomeSignature = "";
+    let outcomeSyncedOnce = false;
+    const seenOutcomeIds = new Set<string>();
+    const dismissedKey = `${storageKey}:dismissedOutcome`;
+    let dismissedOutcomeId: string | null = null;
+    // Dismissing also suppresses every outcome finished up
+    // to the dismiss: the banner it replaced must not
+    // resurface while the next poll is still in flight.
+    let dismissedThroughMs = 0;
+    try {
+      if (window.localStorage) {
+        dismissedOutcomeId = localStorage.getItem(dismissedKey);
+        dismissedThroughMs = Number(
+          localStorage.getItem(`${dismissedKey}At`)) || 0;
+      }
+    } catch { /* storage unavailable: session-only dismiss */ }
     let actionError: string | null = null;
     let staleError: string | null = null;
     let lastSignature = "";
@@ -1248,6 +1296,20 @@ const CamwiseAgentPanelLib = (() => {
         : e.client.name;
     }
 
+    /** Plain outcome word for activity facts. */
+    function outcomeWord(outcome: string): string {
+      return outcome === "ok" ? "done"
+        : outcome === "refused" ? "refused"
+        : outcome === "error" ? "failed" : outcome;
+    }
+    function humanDuration(ms: number): string {
+      return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+    }
+
+    /** Activity card, humanized like the approval card
+     * (v429paneloutcome): agent name, local time, argument
+     * VALUES, plain approval wording — no session UUID,
+     * ISO-UTC, arg-name list, or undo UUID. */
     function renderCard(e: AgentActivityEntry): HTMLElement {
       const card = el("article", {
         class: `agent-panel-card agent-panel-card-${e.kind === "prose" ? "prose" : "tool"}`,
@@ -1256,31 +1318,210 @@ const CamwiseAgentPanelLib = (() => {
       });
       if (e.kind === "prose") {
         card.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `#${e.seq} ${e.session_id} (${clientLabel(e)})` +
-          (e.ts ? ` · ${e.ts}` : "")));
+          `#${e.seq} ${clientLabel(e)}` +
+          (e.ts ? ` · ${localDateTime(e.ts)}` : "")));
         card.appendChild(el("p", { class: "agent-panel-prose" },
           e.message ?? "(no message)"));
         return card;
       }
       card.appendChild(el("p", { class: "agent-panel-card-head" },
-        `#${e.seq} ${e.tool ?? "unknown"} · ${e.outcome}` +
-        (e.error ? ` — ${e.error}` : "")));
+        `#${e.seq} ${e.tool ?? "unknown"} — ${outcomeWord(e.outcome)}` +
+        (e.error ? ` (${e.error})` : "")));
       card.appendChild(el("p", { class: "agent-panel-card-meta" },
-        `${e.ts} · ${e.session_id} (${clientLabel(e)}) · ${e.duration_ms}ms` +
-        (e.tier ? ` · ${e.tier}` : "")));
-      if (e.argument_keys.length > 0) {
-        card.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `args: ${e.argument_keys.join(", ")}`));
+        `${clientLabel(e)} · ${localDateTime(e.ts)} · ` +
+        humanDuration(e.duration_ms)));
+      for (const arg of e.argument_values ?? []) {
+        card.appendChild(el("p",
+          { class: "agent-panel-approval-arg" },
+          `${arg.key} = ${arg.value}`));
       }
       if (e.approval_decision) {
+        const wording =
+          e.approval_decision === "approved"
+            ? "Approved by you in the panel" +
+              (e.undo_id ? " · undo available in this panel" : "")
+            : e.approval_decision === "denied"
+              ? "Denied by you in the panel — nothing was written"
+              : e.approval_decision === "timeout"
+                ? "No panel decision in time — nothing was written"
+                : "Approval decision did not match — refused";
         card.appendChild(el("p", { class: "agent-panel-card-meta" },
-          `panel approval: ${e.approval_decision}` +
-          (e.undo_id ? ` · undo ${e.undo_id}` : "")));
+          wording));
       }
       if (e.message) {
         card.appendChild(el("p", { class: "agent-panel-prose" }, e.message));
       }
       return card;
+    }
+
+    /** Strip full filesystem paths from a failure message:
+     * the banner names the error in plain language, paths
+     * read as basenames like everywhere else in the panel. */
+    function plainMessage(message: string): string {
+      return message.replace(
+        /(?:\/[\w.\-]+)+/g,
+        (path) => path.split("/").filter(Boolean).pop() ?? path,
+      );
+    }
+
+    /** Where the outcome link goes: the affected job (Job
+     * prep deep link) or tab. Null when the host page has
+     * no such tab (bare host) — no dead button. */
+    function outcomeTarget(
+      tool: string, jobName: string | null,
+      argumentValues: { key: string; value: string }[],
+    ): { tab: string; label: string; jobName: string | null } | null {
+      const arg = (key: string) =>
+        argumentValues.find((a) => a.key === key)?.value;
+      let target: { tab: string; label: string } | null = null;
+      if (tool === "editDesignProgram") {
+        target = { tab: "design", label: "Open Design" };
+      } else if (tool === "pageNavigate" && arg("tab")) {
+        target = { tab: arg("tab")!, label: `Open ${arg("tab")} tab` };
+      } else if (tool === "pageSetField") {
+        target = (arg("control") ?? "").startsWith("design_")
+          ? { tab: "design", label: "Open Design" }
+          : { tab: "job-prep", label: "Open Job prep" };
+      } else if (tool === "pageTrigger") {
+        target = { tab: "job-prep", label: "Open Job prep" };
+      } else if (jobName) {
+        target = { tab: "job-prep", label: "Open job" };
+      }
+      if (!target) return null;
+      if (!document.getElementById(`tab-${target.tab}`)) return null;
+      return { ...target, jobName };
+    }
+
+    /** Outcome banner (v429paneloutcome): the latest
+     * confirm-tier outcome, plain result + link to the
+     * affected job/tab + Dismiss, persisting across polls
+     * and reloads until dismissed or replaced by the next
+     * outcome. The local click acknowledgement (running)
+     * shows immediately and is replaced by the server
+     * outcome record when the call finishes. */
+    function renderOutcome(): void {
+      const server = outcomes[0] ?? null;
+      if (localOutcome && server &&
+          (server.id === localOutcome.id ||
+            Date.parse(server.finished_at) > localOutcome.createdMs)) {
+        localOutcome = null; // finished record supersedes
+      }
+      type Display = {
+        id: string; state: string; head: string;
+        meta: string[]; tool: string; jobName: string | null;
+        argumentValues: { key: string; value: string }[];
+      };
+      let display: Display | null = null;
+      if (localOutcome && localOutcome.id !== dismissedOutcomeId) {
+        const o = localOutcome;
+        display = {
+          id: o.id, state: o.state, tool: o.tool,
+          jobName: o.jobName, argumentValues: o.argumentValues,
+          head: o.state === "running"
+            ? (o.id.startsWith("undo-")
+                ? `Undoing ${o.tool}…`
+                : `Approved — ${o.tool} running…`)
+            : o.state === "denied"
+              ? `Denied — ${o.tool} did not run. Nothing was written.`
+              : o.state === "done"
+                ? `Undid ${o.tool} — done`
+                : `${o.tool} failed${o.detail ? `: ${o.detail}` : ""}`,
+          meta: [
+            ...(o.jobName ? [`Job: ${o.jobName}`] : []),
+            ...(o.summary ? [o.summary] : []),
+          ],
+        };
+      } else if (server && server.id !== dismissedOutcomeId &&
+          Date.parse(server.finished_at) > dismissedThroughMs) {
+        const o = server;
+        const state = o.decision !== "approved" ? "denied"
+          : o.outcome === "ok" ? "done" : "failed";
+        display = {
+          id: o.id, state, tool: o.tool, jobName: o.job_name,
+          argumentValues: o.argument_values,
+          head: state === "done"
+            ? `Approved — ${o.tool} done`
+            : state === "denied"
+              ? o.decision === "timeout"
+                ? `Not approved in time — ${o.tool} did not run ` +
+                  `(${o.error ?? "confirmation_timeout"}). ` +
+                  "Nothing was written."
+                : o.decision === "forged"
+                  ? `Approval did not match — ${o.tool} refused ` +
+                    `(${o.error ?? "confirmation_forged"}). ` +
+                    "Nothing was written."
+                  : `Denied — ${o.tool} did not run. ` +
+                    "Nothing was written."
+              : `Approved — ${o.tool} failed: ${o.error ?? "error"}`,
+          meta: [
+            ...(o.job_name ? [`Job: ${o.job_name}`] : []),
+            ...(o.summary ? [o.summary] : []),
+            ...(state === "failed" && o.message
+              ? [plainMessage(o.message)] : []),
+            `${o.client.name} · ${localDateTime(o.finished_at)}`,
+          ],
+        };
+      }
+      const signature = JSON.stringify(display);
+      if (signature === outcomeSignature) return;
+      outcomeSignature = signature;
+      outcomesSection.replaceChildren();
+      if (!display) return;
+      const banner = el("section", {
+        id: "agent-panel-outcome",
+        class: `agent-panel-outcome agent-panel-outcome-${display.state}`,
+        "data-outcome-id": display.id,
+        "data-outcome-state": display.state,
+        role: display.state === "failed" ? "alert" : "status",
+      });
+      banner.appendChild(el("p",
+        { class: "agent-panel-outcome-head" }, display.head));
+      for (const line of display.meta) {
+        banner.appendChild(el("p",
+          { class: "agent-panel-card-meta" }, line));
+      }
+      for (const arg of display.argumentValues) {
+        banner.appendChild(el("p",
+          { class: "agent-panel-approval-arg" },
+          `${arg.key} = ${arg.value}`));
+      }
+      const actions = el("div", { class: "agent-panel-actions" });
+      const target = outcomeTarget(
+        display.tool, display.jobName, display.argumentValues);
+      if (target) {
+        const open = el("button",
+          { type: "button", "data-action": "open-outcome-target" },
+          target.label);
+        open.addEventListener("click", () => {
+          if (target.jobName && target.tab === "job-prep") {
+            window.location.hash =
+              `#job=${encodeURIComponent(target.jobName)}`;
+          }
+          document.getElementById(`tab-${target.tab}`)?.click();
+        });
+        actions.appendChild(open);
+      }
+      const dismiss = el("button",
+        { type: "button", "data-action": "dismiss-outcome" },
+        "Dismiss");
+      const displayId = display.id;
+      dismiss.addEventListener("click", () => {
+        dismissedOutcomeId = displayId;
+        dismissedThroughMs = Date.now();
+        try {
+          if (window.localStorage) {
+            localStorage.setItem(dismissedKey, displayId);
+            localStorage.setItem(
+              `${dismissedKey}At`, String(dismissedThroughMs));
+          }
+        } catch { /* session-only dismiss */ }
+        if (localOutcome?.id === displayId) localOutcome = null;
+        outcomeSignature = "";
+        renderOutcome();
+      });
+      actions.appendChild(dismiss);
+      banner.appendChild(actions);
+      outcomesSection.appendChild(banner);
     }
 
     /** Pinned approval cards (v429approvalcards): own
@@ -1366,6 +1607,7 @@ const CamwiseAgentPanelLib = (() => {
           actionError));
       }
       renderApprovals();
+      renderOutcome();
       for (const u of undoable) {
         const row = el("section", {
           class: "agent-panel-undo",
@@ -1400,9 +1642,9 @@ const CamwiseAgentPanelLib = (() => {
         section.appendChild(el("p", { class: "agent-panel-summary" },
           `${a.entries} ${a.entries === 1 ? "call" : "calls"}` +
           (a.last_tool
-            ? ` · last ${a.last_tool} (${a.last_outcome ?? "?"})` +
+            ? ` · last ${a.last_tool} (${outcomeWord(a.last_outcome ?? "?")})` +
               (a.last_error ? ` — ${a.last_error}` : "") +
-              (a.last_ts ? ` · ${a.last_ts}` : "")
+              (a.last_ts ? ` · ${localDateTime(a.last_ts)}` : "")
             : "")));
         if (a.error) {
           section.appendChild(el("p", { class: "agent-panel-error" },
@@ -1413,11 +1655,32 @@ const CamwiseAgentPanelLib = (() => {
               : "")));
         }
         const list = el("ul", { class: "agent-panel-sessions" });
+        // Sessions read as agents, not UUIDs (v429paneloutcome):
+        // merged by client name, call count + last call.
+        const agents = new Map<string, {
+          label: string; entries: number;
+          lastTool: string | null; lastOutcome: string | null;
+        }>();
         for (const s of job.sessions) {
+          const label = s.client.version
+            ? `${s.client.name} ${s.client.version}` : s.client.name;
+          const agent = agents.get(label) ?? {
+            label, entries: 0, lastTool: null, lastOutcome: null,
+          };
+          agent.entries += s.entries;
+          if (s.last_tool) {
+            agent.lastTool = s.last_tool;
+            agent.lastOutcome = s.last_outcome;
+          }
+          agents.set(label, agent);
+        }
+        for (const agent of agents.values()) {
           list.appendChild(el("li", {},
-            `${s.session_id} (${s.client.name} ${s.client.version}) · ` +
-            `${s.entries} ${s.entries === 1 ? "call" : "calls"}` +
-            (s.last_tool ? ` · last ${s.last_tool} (${s.last_outcome ?? "?"})` : "")));
+            `${agent.label} · ` +
+            `${agent.entries} ${agent.entries === 1 ? "call" : "calls"}` +
+            (agent.lastTool
+              ? ` · last ${agent.lastTool} (${outcomeWord(agent.lastOutcome ?? "?")})`
+              : "")));
         }
         section.appendChild(list);
         if (job.recent_truncated) {
@@ -1443,7 +1706,7 @@ const CamwiseAgentPanelLib = (() => {
 
     async function postAction(
       path: string, payload?: Record<string, unknown>,
-    ): Promise<void> {
+    ): Promise<boolean> {
       try {
         const resp = await fetch(endpoint + path, {
           method: "POST",
@@ -1458,24 +1721,70 @@ const CamwiseAgentPanelLib = (() => {
           );
         }
         actionError = null;
+        lastSignature = "";
+        render();
+        void load();
+        return true;
       } catch (e) {
         actionError = (e as Error).message;
+        lastSignature = "";
+        render();
+        void load();
+        return false;
       }
-      lastSignature = "";
-      render();
-      void load();
     }
 
-    function decide(
+    async function decide(
       a: AgentPendingApproval, decision: "approve" | "deny",
     ): Promise<void> {
-      return postAction(`/api/agent/approvals/${encodeURIComponent(a.id)}`, {
-        decision, binding: a.binding,
-      });
+      // Acknowledge the click immediately (v429paneloutcome):
+      // running/denied banner now, replaced by the finished
+      // outcome record when the call completes.
+      localOutcome = {
+        id: a.id, tool: a.tool,
+        jobName: jobName(a.job_name, a.job_dir),
+        summary: a.summary ?? null,
+        argumentValues: a.argument_values ?? [],
+        state: decision === "approve" ? "running" : "denied",
+        detail: null, createdMs: Date.now(),
+      };
+      outcomeSignature = "";
+      renderOutcome();
+      const ok = await postAction(
+        `/api/agent/approvals/${encodeURIComponent(a.id)}`,
+        { decision, binding: a.binding },
+      );
+      if (!ok && localOutcome?.id === a.id) {
+        // The decision itself was refused (expired/forged):
+        // the action error names it; no outcome is coming.
+        localOutcome = null;
+        outcomeSignature = "";
+        renderOutcome();
+      }
     }
 
-    function performUndo(u: AgentUndoable): Promise<void> {
-      return postAction(`/api/agent/undo/${encodeURIComponent(u.id)}`);
+    async function performUndo(u: AgentUndoable): Promise<void> {
+      const localId = `undo-${u.id}`;
+      localOutcome = {
+        id: localId, tool: u.tool,
+        jobName: jobName(u.job_name, u.job_dir),
+        summary: null, argumentValues: [],
+        state: "running", detail: null, createdMs: Date.now(),
+      };
+      outcomeSignature = "";
+      renderOutcome();
+      const ok = await postAction(
+        `/api/agent/undo/${encodeURIComponent(u.id)}`);
+      if (localOutcome?.id === localId) {
+        localOutcome = {
+          ...localOutcome,
+          state: ok ? "done" : "failed",
+          detail: ok ? null : actionError,
+          createdMs: Date.now(),
+        };
+        outcomeSignature = "";
+        renderOutcome();
+      }
     }
 
     // ---- page tools executor (V5.6) ----
@@ -1687,8 +1996,32 @@ const CamwiseAgentPanelLib = (() => {
         pendingApprovals = Array.isArray(data.pending_approvals)
           ? data.pending_approvals : [];
         undoable = Array.isArray(data.undoable) ? data.undoable : [];
+        outcomes = Array.isArray(data.outcomes) ? data.outcomes : [];
         staleError = null;
         everSynced = true;
+        // A NEW finished outcome (not the one already on
+        // screen at first sync): uncollapse, scroll the
+        // banner into view, and notify the host page (the
+        // Design tab reloads on its own outcomes).
+        const latest = outcomes[0] ?? null;
+        const isNew = latest !== null &&
+          !seenOutcomeIds.has(latest.id);
+        for (const o of outcomes) seenOutcomeIds.add(o.id);
+        if (isNew && outcomeSyncedOnce &&
+            latest.id !== dismissedOutcomeId &&
+            Date.parse(latest.finished_at) > dismissedThroughMs) {
+          if (state.collapsed) {
+            state.collapsed = false;
+            apply();
+            saveChrome(storageKey, state);
+          }
+          renderOutcome();
+          document.getElementById("agent-panel-outcome")
+            ?.scrollIntoView({ block: "nearest" });
+          document.dispatchEvent(new CustomEvent(
+            "camwise:agent-outcome", { detail: latest }));
+        }
+        outcomeSyncedOnce = true;
       } catch (e) {
         staleError = (e as Error).message;
       } finally {

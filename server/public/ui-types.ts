@@ -221,7 +221,7 @@ export interface AgentActivitySession {
 }
 /** One normalized recent entry (V5.3b): prose conversation vs
  * tool-result fact, hostile fields already sanitized server
- * side, argument keys only — never raw arguments. */
+ * side, argument keys + human values — never raw arguments. */
 export interface AgentActivityEntry {
   seq: number;
   ts: string;
@@ -235,6 +235,8 @@ export interface AgentActivityEntry {
   duration_ms: number;
   message: string | null;
   argument_keys: string[];
+  /** Human key = value pairs (v429paneloutcome). */
+  argument_values?: { key: string; value: string }[];
   /** Panel approval decision (V5.11b), null when none. */
   approval_decision?: string | null;
   undo_id?: string | null;
@@ -258,6 +260,23 @@ export interface AgentPendingApproval {
   binding: string;
   requested_at: string;
   expires_at: string;
+}
+/** A finished confirm-tier outcome (v429paneloutcome): the
+ * panel banner's record — approved+done, denied, or failed
+ * with the named error. Newest first in the payload. */
+export interface AgentOutcome {
+  id: string;
+  tool: string;
+  decision: "approved" | "denied" | "timeout" | "forged";
+  outcome: "ok" | "refused" | "error";
+  error: string | null;
+  message: string | null;
+  job_dir: string | null;
+  job_name: string | null;
+  client: { name: string; version: string };
+  argument_values: { key: string; value: string }[];
+  summary: string | null;
+  finished_at: string;
 }
 /** An undoable agent action (V5.11b). */
 export interface AgentUndoable {

@@ -19,6 +19,11 @@
 //   <root>/agent-approvals/<id>.request.json   MCP side writes
 //   <root>/agent-approvals/<id>.decision.json  web server writes
 //                                              on panel decision
+//   <root>/agent-approvals/<id>.outcome.json   MCP side writes
+//                                              when the call
+//                                              finishes (panel
+//                                              outcome banner,
+//                                              v429paneloutcome)
 // A decision is bound to the exact request: binding is a
 // sha256 over {id, tool, session_id, job_dir, arguments
 // digest}, echoed by the panel from the server payload and
@@ -61,7 +66,10 @@ import { dirname, join } from "node:path";
 import { CamwiseError } from "../model/index.ts";
 import { approvalsDir, undoRootDir } from "./agent_state.ts";
 import { CONFIRMATION_LADDER } from "./libtools.ts";
-import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
+import {
+  ACTIVITY_LOG_FILE, humanArgumentValues,
+  type HumanArgumentValue,
+} from "./activity_log.ts";
 import { THREADS_FILE } from "./anchor_threads.ts";
 import { HIGHLIGHTS_FILE } from "./highlight_intents.ts";
 
@@ -100,49 +108,11 @@ function sha256(text: string | Buffer): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** One argument as the human reads it on the approval card
- * (v429approvalcards): key = value, paths as basenames
- * (input.step, live-planned), long values truncated, the
- * confirm flag itself omitted — never arg names only, never
- * a full filesystem path in the primary view. */
-export interface ApprovalArgumentValue {
-  key: string;
-  value: string;
-}
-
-function humanValue(value: unknown): string {
-  if (typeof value === "string") {
-    const clean = value.replace(/[\u0000-\u001f\u007f]/g, "");
-    // Path-like strings read as their basename; a value with
-    // slashes that is not a path (a layer id) keeps its tail
-    // too — the card is for deciding, not for copying paths.
-    const tail = clean.split(/[\\/]/).filter(Boolean).pop() ?? clean;
-    const shown = clean.includes("/") || clean.includes("\\")
-      ? tail : clean;
-    return shown.length > 80 ? `${shown.slice(0, 77)}…` : shown;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 8).map(humanValue).join(", ");
-  }
-  if (value === null) return "null";
-  const json = JSON.stringify(value) ?? "";
-  return json.length > 80 ? `${json.slice(0, 77)}…` : json;
-}
-
-export function humanArgumentValues(
-  args: Record<string, unknown>,
-): ApprovalArgumentValue[] {
-  return Object.entries(args)
-    .filter(([k, v]) => k !== "confirm" && v !== undefined)
-    .slice(0, 8)
-    .map(([key, value]) => ({
-      key: key.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
-      value: humanValue(value),
-    }));
-}
+/** Human key = value pairs for the approval card
+ * (v429approvalcards) live in activity_log.ts since
+ * v429paneloutcome, shared with activity cards. */
+export type ApprovalArgumentValue = HumanArgumentValue;
+export { humanArgumentValues };
 
 /** The editDesignProgram approval card (v429designresolve):
  * the human approves a change they can read — removed/added
@@ -427,6 +397,170 @@ export function decideApproval(
 export interface ApprovalOutcome {
   requestId: string;
   decision: "approved" | "denied";
+}
+
+/** The finished confirm-tier call, for the panel outcome
+ * banner (v429paneloutcome, R1 major 2): approve -> done,
+ * deny -> nothing written, approved-but-failed -> the named
+ * error, all visible where Brandon clicked. The MCP process
+ * writes <id>.outcome.json under agent-approvals/ when the
+ * call finishes (request/decision files are cleaned up; the
+ * outcome persists); the web server ships the latest few in
+ * GET /api/agent/activity and the panel shows the newest
+ * until dismissed or replaced. This is the only outcome
+ * surface for design/page tools, which write no activity
+ * log. Human fields only: job name + argument values, never
+ * a session UUID or full path in the primary view. */
+export interface ApprovalOutcomeRecord {
+  id: string;
+  tool: string;
+  decision: "approved" | "denied" | "timeout" | "forged";
+  outcome: "ok" | "refused" | "error";
+  error: string | null;
+  message: string | null;
+  job_dir: string | null;
+  job_name: string | null;
+  client: { name: string; version: string };
+  argument_values: ApprovalArgumentValue[];
+  summary: string | null;
+  finished_at: string;
+}
+
+const OUTCOME_KEEP = 20;
+
+function cleanOutcomeString(value: unknown, cap: number): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, cap);
+  return clean === "" ? null : clean;
+}
+
+function asOutcomeRecord(value: unknown): ApprovalOutcomeRecord | null {
+  if (typeof value !== "object" || value === null) return null;
+  const r = value as Record<string, unknown>;
+  if (
+    typeof r.id !== "string" || !SAFE_ID.test(r.id) ||
+    typeof r.tool !== "string" ||
+    CONFIRMATION_LADDER[r.tool] !== "confirm" ||
+    (r.decision !== "approved" && r.decision !== "denied" &&
+      r.decision !== "timeout" && r.decision !== "forged") ||
+    (r.outcome !== "ok" && r.outcome !== "refused" &&
+      r.outcome !== "error") ||
+    typeof r.finished_at !== "string" ||
+    Number.isNaN(Date.parse(r.finished_at))
+  ) return null;
+  const client = (typeof r.client === "object" && r.client !== null)
+    ? r.client as Record<string, unknown> : {};
+  const jobDir = cleanOutcomeString(r.job_dir, 512);
+  return {
+    id: r.id,
+    tool: r.tool.slice(0, 128),
+    decision: r.decision,
+    outcome: r.outcome,
+    error: cleanOutcomeString(r.error, 128),
+    message: cleanOutcomeString(r.message, 512),
+    job_dir: jobDir,
+    job_name: cleanOutcomeString(r.job_name, 256) ??
+      (jobDir
+        ? jobDir.split(/[\\/]/).filter(Boolean).pop() ?? null
+        : null),
+    client: {
+      name: cleanOutcomeString(client.name, 128) ?? "unknown",
+      version: cleanOutcomeString(client.version, 64) ?? "",
+    },
+    argument_values: Array.isArray(r.argument_values)
+      ? r.argument_values
+          .filter((a): a is Record<string, unknown> =>
+            typeof a === "object" && a !== null &&
+            typeof (a as Record<string, unknown>).key === "string" &&
+            typeof (a as Record<string, unknown>).value === "string")
+          .slice(0, 8)
+          .map((a) => ({
+            key: (a.key as string)
+              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
+            value: (a.value as string)
+              .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 96),
+          }))
+      : [],
+    summary: cleanOutcomeString(r.summary, 512),
+    finished_at: r.finished_at,
+  };
+}
+
+/** Latest finished confirm-tier outcomes, newest first.
+ * Never-tier / malformed records are never offered.
+ * Read-only: writes nothing. */
+export function listApprovalOutcomes(
+  limit: number = 5,
+): ApprovalOutcomeRecord[] {
+  const dir = approvalsDir();
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: ApprovalOutcomeRecord[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".outcome.json")) continue;
+    const record = asOutcomeRecord(readJson(join(dir, name)));
+    if (record) out.push(record);
+  }
+  out.sort((a, b) => b.finished_at.localeCompare(a.finished_at));
+  return out.slice(0, Math.max(0, limit));
+}
+
+/** MCP side: record how a confirm-tier call finished so the
+ * panel can show the outcome. Prunes to the newest
+ * OUTCOME_KEEP records. Throws on I/O failure — the caller
+ * names it on stderr and never rewrites the call's outcome. */
+export function recordApprovalOutcome(input: {
+  id: string;
+  tool: string;
+  decision: ApprovalOutcomeRecord["decision"];
+  outcome: ApprovalOutcomeRecord["outcome"];
+  error: string | null;
+  message?: string | null;
+  jobDir: string | null;
+  client: { name: string; version: string };
+  arguments: Record<string, unknown>;
+  summary?: string | null;
+  /** Card argument values overriding the humanized raw
+   * arguments (design edit change, v429designresolve). */
+  argumentValues?: ApprovalArgumentValue[];
+  nowMs?: number;
+}): ApprovalOutcomeRecord {
+  const record: ApprovalOutcomeRecord = {
+    id: input.id,
+    tool: input.tool,
+    decision: input.decision,
+    outcome: input.outcome,
+    error: input.error,
+    message: input.message
+      ? input.message.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      : null,
+    job_dir: input.jobDir,
+    job_name: input.jobDir
+      ? input.jobDir.split(/[\\/]/).filter(Boolean).pop() ?? null
+      : null,
+    client: input.client,
+    argument_values: input.argumentValues ??
+      humanArgumentValues(input.arguments),
+    summary: input.summary
+      ? input.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      : null,
+    finished_at: new Date(input.nowMs ?? Date.now()).toISOString(),
+  };
+  const dir = approvalsDir();
+  writeJsonAtomic(join(dir, `${input.id}.outcome.json`), record);
+  // Prune old outcomes so the rendezvous dir stays bounded.
+  try {
+    const stale = listApprovalOutcomes(OUTCOME_KEEP + 100)
+      .slice(OUTCOME_KEEP);
+    for (const old of stale) {
+      rmSync(join(dir, `${old.id}.outcome.json`), { force: true });
+    }
+  } catch { /* pruning is housekeeping, never the outcome */ }
+  return record;
 }
 
 /** MCP side: publish the request and block until the panel

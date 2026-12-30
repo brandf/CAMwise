@@ -181,8 +181,11 @@ export function activitySummary(jobDir: string): ActivitySummary | null {
  * on read: strings control-stripped and length-capped, missing
  * client/session named "unknown", invalid tier/duration
  * normalized, and raw arguments NEVER shipped — argument keys
- * only (capped), so a hostile payload cannot bloat or inject
- * through the panel. An entry whose tool is "message"/"prose"
+ * (capped) plus human key = value pairs (v429paneloutcome:
+ * paths as basenames, values capped/control-stripped, the
+ * confirm flag omitted, same shape as the approval card), so
+ * a hostile payload cannot bloat or inject through the panel.
+ * An entry whose tool is "message"/"prose"
  * (or empty with a message) is conversation prose; every other
  * entry is a tool-result fact. A tool entry may also carry a
  * message, kept distinct from its facts. */
@@ -201,6 +204,9 @@ export interface NormalizedActivityEntry {
   duration_ms: number;
   message: string | null;
   argument_keys: string[];
+  /** Human key = value pairs (v429paneloutcome), the same
+   * shape the approval card shows — never arg names only. */
+  argument_values: HumanArgumentValue[];
   /** Panel approval decision (V5.11b), sanitized; null when
    * the entry carries none. */
   approval_decision: string | null;
@@ -215,6 +221,55 @@ function cleanString(value: unknown, cap: number, keepNewlines = false): string 
     "",
   );
   return stripped.length <= cap ? stripped : stripped.slice(0, cap - 1) + "…";
+}
+
+/** One argument as the human reads it (v429approvalcards,
+ * moved here v429paneloutcome so activity cards share it):
+ * key = value, paths as basenames (input.step, live-planned),
+ * long values truncated, the confirm flag itself omitted —
+ * never arg names only, never a full filesystem path in the
+ * primary view. */
+export interface HumanArgumentValue {
+  key: string;
+  value: string;
+}
+
+function humanValue(value: unknown): string {
+  if (typeof value === "string") {
+    const clean = value.replace(/[\u0000-\u001f\u007f]/g, "");
+    // Path-like strings read as their basename; a value with
+    // slashes that is not a path (a layer id) keeps its tail
+    // too — the card is for deciding, not for copying paths.
+    const tail = clean.split(/[\\/]/).filter(Boolean).pop() ?? clean;
+    const shown = clean.includes("/") || clean.includes("\\")
+      ? tail : clean;
+    return shown.length > 80 ? `${shown.slice(0, 77)}…` : shown;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 8).map(humanValue).join(", ");
+  }
+  if (value === null) return "null";
+  const json = JSON.stringify(value) ?? "";
+  return json.length > 80 ? `${json.slice(0, 77)}…` : json;
+}
+
+export function humanArgumentValues(
+  args: Record<string, unknown>,
+): HumanArgumentValue[] {
+  return Object.entries(args)
+    .filter(([k, v]) => k !== "confirm" && v !== undefined)
+    .slice(0, 8)
+    .map(([key, value]) => ({
+      key: key.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64),
+      // A design program is not a path or a label: its size
+      // is the human fact, never a mangled code tail.
+      value: key === "program" && typeof value === "string"
+        ? `${value.length} chars`
+        : humanValue(value),
+    }));
 }
 
 export function normalizeActivityEntry(entry: ActivityEntry): NormalizedActivityEntry {
@@ -258,6 +313,7 @@ export function normalizeActivityEntry(entry: ActivityEntry): NormalizedActivity
     argument_keys: Object.keys(argsRaw)
       .slice(0, 12)
       .map((k) => cleanString(k, 64) ?? ""),
+    argument_values: humanArgumentValues(argsRaw),
     approval_decision: (() => {
       const a = (typeof raw.approval === "object" && raw.approval !== null)
         ? raw.approval as Record<string, unknown> : {};

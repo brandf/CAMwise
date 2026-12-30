@@ -55,6 +55,7 @@ aside.agent-panel.collapsed .agent-panel-resize { display: none; }
 aside.agent-panel.collapsed .agent-panel-title,
 aside.agent-panel.collapsed .agent-panel-refresh,
 aside.agent-panel.collapsed .agent-panel-approvals,
+aside.agent-panel.collapsed .agent-panel-outcomes,
 aside.agent-panel.collapsed .agent-panel-highlights,
 aside.agent-panel.collapsed .agent-panel-threads,
 aside.agent-panel.collapsed .agent-panel-body { display: none; }
@@ -185,3 +186,30 @@ svg .agent-highlight-suggest { stroke: var(--success, #1a7f37); }
   }
   .agent-panel-resize { display: none; }
 }
+
+/* Outcome banner (v429paneloutcome): latest confirm-tier
+ * result under the approvals — done/denied/failed/running,
+ * persists until dismissed or replaced. */
+.agent-panel-outcomes:empty { display: none; }
+.agent-panel-outcome {
+  border: 2px solid var(--border, #d9dee5);
+  border-radius: var(--radius-sm, 6px);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-outcome-done {
+  border-color: var(--success, #1a7f37);
+  background: var(--success-bg, #e6f4ea);
+}
+.agent-panel-outcome-denied {
+  border-color: var(--warn-border, #c99a2b);
+  background: var(--warn-bg, #fff4d6);
+}
+.agent-panel-outcome-failed {
+  border-color: var(--danger, #b42318);
+  background: var(--danger-bg, #fdecea);
+}
+.agent-panel-outcome-running {
+  border-color: var(--accent, #1a5fb4);
+  background: var(--accent-soft, #e8f0fb);
+}
+.agent-panel-outcome-head { margin: 0; font-weight: 600; font-size: var(--text-sm, 0.85rem); }

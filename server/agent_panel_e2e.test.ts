@@ -275,7 +275,11 @@ describe("agent panel dock shell (V5.3a)", () => {
         return t.includes(${JSON.stringify(JOB_ID)}) ? t : ''; })()`,
       "panel activity summary",
     );
-    expect(text).toContain("sess-panel-1");
+    // Activity humanized (v429paneloutcome): agent name +
+    // local time, never the raw session id / ISO-UTC.
+    expect(text).toContain("paneldock-fixture");
+    expect(text).not.toContain("sess-panel-1");
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
     expect(text).toContain("plan");
     expect(text).toContain("activity_log_corrupt");
     expect(text).not.toContain("No agent activity yet");

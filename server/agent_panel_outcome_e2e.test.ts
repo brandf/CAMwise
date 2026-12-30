@@ -344,6 +344,9 @@ describe("panel outcome visibility + activity humanized (v429paneloutcome)", () 
       expect(section).not.toMatch(ISO_RE);
       expect(section).not.toContain("args:");
       expect(section).not.toContain(jobDir);
+      await evalJs(
+        `document.getElementById('agent-panel').scrollTop = 100000`);
+      await sleep(200);
       await shot("02-activity-humanized.png");
     },
     TEST_TIMEOUT_MS,

@@ -19,6 +19,13 @@
  * The agent's path is the same gate via the MCP
  * editDesignProgram tool (confirm-tier panel approval).
  *
+ * Agent outcomes (v429paneloutcome): an approved agent
+ * edit/send finishing while the page is open reloads the
+ * design in place (draft preserved) and names the result
+ * in a status line — the tab never sits unchanged beside
+ * the panel's done banner (R1 major 2). The panel dispatches
+ * camwise:agent-outcome; this tab listens.
+ *
  * Handoff (V5.9): Send to Job Prep sends the verified
  * design (program or STEP) to a Job Prep job with
  * provenance (program revision + STEP hash in job.json);
@@ -47,6 +54,8 @@ import type {
     programDraft: string | null;
     editResult: string;
     handoffResult: string;
+    /** Agent edit/send outcome status (v429paneloutcome). */
+    agentStatus: string;
     rootEl: HTMLElement | null;
     view: { destroy: () => void; setSelected: (a: string | null) => void } | null;
     bootstrapped: boolean;
@@ -59,6 +68,7 @@ import type {
     programDraft: null,
     editResult: "",
     handoffResult: "",
+    agentStatus: "",
     rootEl: null,
     view: null,
     bootstrapped: false,
@@ -101,13 +111,15 @@ import type {
       : null;
   }
 
-  async function loadSource(source: string): Promise<void> {
+  async function loadSource(
+    source: string, preserveDraft: boolean = false,
+  ): Promise<void> {
     state.loading = true;
     renderInto();
     try {
       const data = await api("POST", "/api/design/load", { source });
       state.design = data.design as DesignLoad;
-      state.programDraft = null;
+      if (!preserveDraft) state.programDraft = null;
       if (state.design.selection) state.selection = state.design.selection;
       state.error = state.design.selection_error
         ? `${state.design.selection_error}: stored selection ` +
@@ -263,6 +275,11 @@ import type {
     error.setAttribute("data-role", "design-error");
     root.appendChild(error);
 
+    if (state.agentStatus) {
+      const agentStatus = el("p", "", state.agentStatus);
+      agentStatus.setAttribute("data-role", "design-agent-status");
+      root.appendChild(agentStatus);
+    }
     const readout = el(
       "p", "",
       state.selection
@@ -433,6 +450,57 @@ import type {
     }
     renderInto();
   }
+
+  // Agent outcome reflect (v429paneloutcome): the panel
+  // dispatches this when a confirm-tier call finishes.
+  document.addEventListener("camwise:agent-outcome", (ev) => {
+    const o = (ev as CustomEvent).detail as {
+      tool?: string; decision?: string; outcome?: string;
+      error?: string | null; job_name?: string | null;
+      argument_values?: { key: string; value: string }[];
+    } | null;
+    if (!o || (o.tool !== "editDesignProgram" &&
+        o.tool !== "sendDesignToJobPrep")) return;
+    const sourceName = o.argument_values
+      ?.find((a) => a.key === "source")?.value ?? "the design";
+    if (o.decision !== "approved") {
+      state.agentStatus =
+        `Agent ${o.tool} on ${sourceName} was not approved — ` +
+        "the design below is unchanged.";
+      renderInto();
+      return;
+    }
+    if (o.outcome !== "ok") {
+      state.agentStatus =
+        `Agent ${o.tool} on ${sourceName} failed ` +
+        `(${o.error ?? "error"}) — the last-good design ` +
+        "below is unchanged.";
+      renderInto();
+      return;
+    }
+    if (o.tool === "editDesignProgram") {
+      state.agentStatus =
+        `Agent edit committed to ${sourceName} — reloading ` +
+        "the verified design below.";
+      state.editResult = state.agentStatus;
+      renderInto();
+      if (state.design) {
+        void loadSource(state.design.source, true).then(() => {
+          state.agentStatus =
+            `Agent edit committed to ${sourceName} — the ` +
+            "verified design below is the new build.";
+          state.editResult = state.agentStatus;
+          renderInto();
+        });
+      }
+    } else {
+      state.agentStatus =
+        `Agent sent ${sourceName} to Job Prep` +
+        (o.job_name ? ` job ${o.job_name}` : "") + ".";
+      state.handoffResult = state.agentStatus;
+      renderInto();
+    }
+  });
 
   const designTab: DesignTab = {
     id: "design",
