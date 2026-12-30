@@ -10,12 +10,16 @@
 // unknown tool/method, and the HTTP origin/host/method guards.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mcpToolDescriptors } from "./libtools.ts";
 import { pageToolDescriptors } from "./page_tools.ts";
 import { highlightToolDescriptors } from "./highlight_tool.ts";
+import { collabToolDescriptors } from "./collab_tools.ts";
 import {
   createMcpHttpHandler,
   isLoopbackHost,
@@ -38,8 +42,11 @@ function syntheticJobDir(): string {
       z_zero: "top",
       material: null,
       suggested_material: null,
-      parts: [],
-      layers: [],
+      parts: [{
+        name: "Widget", label: "Widget", footprint_mm: [10, 10],
+        height_mm: 5, holes: [], pocket_count: 1, x_mm: 0, y_mm: 0,
+      }],
+      layers: [{ layer: "POCKET_D6.00", operation: "pocket", part: "Widget" }],
       layout: [],
       spacing: null,
       tool_plan: { chosen: "", error: null, plans: [] },
@@ -195,14 +202,33 @@ describe("MCP protocol handler (in session)", () => {
     const tools = (listed.response?.result as { tools: Obj[] }).tools;
     expect(JSON.stringify(tools)).toBe(JSON.stringify(
       [...mcpToolDescriptors(), ...pageToolDescriptors(),
-      ...highlightToolDescriptors()]));
+      ...highlightToolDescriptors(), ...collabToolDescriptors()]));
     expect(tools.map((t) => t.name)).toEqual([
-      "readJob", "classify", "plan", "toolpaths", "verify",
+      "readJob", "classify", "plan", "toolpaths", "verify", "validateJob",
       "inspectJob", "geometry", "guides", "gcode", "rerun", "editDesignProgram",
       "sendDesignToJobPrep",
       "pageState", "pageNavigate", "pageSetField", "pageTrigger",
       "highlight",
+      "openJob", "listAnchors", "listThreads", "createThread",
+      "replyThread", "resolveThread", "simVerify",
     ]);
+    // verify is schema validation only and says so, pointing
+    // at simVerify for the real simulation verdicts; the
+    // validateJob alias carries the honest name.
+    const verify = tools.find((t) => t.name === "verify")!;
+    expect(verify.description).toContain("schema");
+    expect(verify.description).toContain("simVerify");
+    expect(tools.find((t) => t.name === "validateJob")!.confirmationTier)
+      .toBe("auto");
+    // Collaboration tiers: discussion/pointing auto (threads
+    // write threads.json only, the highlight precedent);
+    // simVerify writes sim/validation stamps, confirm-tier.
+    for (const name of ["openJob", "listAnchors", "listThreads",
+      "createThread", "replyThread", "resolveThread"]) {
+      expect(tools.find((t) => t.name === name)!.confirmationTier).toBe("auto");
+    }
+    expect(tools.find((t) => t.name === "simVerify")!.confirmationTier)
+      .toBe("confirm");
     expect(tools[0]!.inputSchema.required).toEqual(["jobDir"]);
     expect(tools.find((t) => t.name === "plan")!.confirmationTier).toBe("confirm");
     expect(tools.find((t) => t.name === "classify")!.confirmationTier).toBe("auto");
@@ -396,4 +422,223 @@ describe("MCP streamable HTTP handler", () => {
     expect(healthz.status).toBe(200);
     expect(((await healthz.json()) as Obj).sessions).toBe(0);
   });
+});
+
+// v429mcptools: Dec 29 live session — threads/anchors had no
+// MCP tool (undocumented HTTP only), verify oversold schema
+// validation, no sim-verify or open-job tool. These legs pin
+// the collaboration tools wrapping the existing stores.
+describe("MCP collaboration tools (v429mcptools)", () => {
+  async function session() {
+    const core = new McpServerCore();
+    const init = await initialize(core);
+    let id = 10;
+    const call = async (name: string, args: Obj = {}) => {
+      const out = await core.handle({
+        jsonrpc: "2.0", id: id++, method: "tools/call",
+        params: withSession(init.sessionId, { name, arguments: args }),
+      });
+      const r = out.response?.result as Obj | undefined;
+      return {
+        rpcError: out.response?.error,
+        isError: r?.isError as boolean,
+        structured: r?.structuredContent as Obj,
+      };
+    };
+    return { core, call };
+  }
+
+  test("listAnchors + thread create/list/reply/resolve wrap the anchor store", async () => {
+    const { call } = await session();
+    const dir = syntheticJobDir();
+
+    const anchors = await call("listAnchors", { jobDir: dir });
+    expect(anchors.isError).toBe(false);
+    const ids = (anchors.structured.anchors as Obj[]).map((a) => a.id);
+    expect(ids).toContain("part/Widget");
+    expect(ids).toContain("pocket/POCKET_D6.00");
+    expect(ids).toContain("control/run-form");
+
+    const created = await call("createThread", {
+      jobDir: dir, anchorId: "pocket/POCKET_D6.00",
+      author: "agent", body: "is this pocket deep enough?",
+    });
+    expect(created.isError).toBe(false);
+    const threadId = created.structured.thread.id as string;
+    expect(created.structured.thread.anchor_status).toBe("anchored");
+
+    const replied = await call("replyThread", {
+      jobDir: dir, threadId, author: "brandon", body: "yes, 5mm floor",
+    });
+    expect(replied.isError).toBe(false);
+    expect(replied.structured.thread.messages).toHaveLength(2);
+
+    const listed = await call("listThreads", { jobDir: dir });
+    expect(listed.isError).toBe(false);
+    expect(listed.structured.threads).toHaveLength(1);
+    expect(listed.structured.threads[0].id).toBe(threadId);
+
+    const resolved = await call("resolveThread", {
+      jobDir: dir, threadId, resolved: true, author: "agent",
+    });
+    expect(resolved.isError).toBe(false);
+    expect(resolved.structured.thread.status).toBe("resolved");
+
+    // Hostile: named refusals, nothing written.
+    const badAnchor = await call("createThread", {
+      jobDir: dir, anchorId: "pocket/NOPE", body: "x",
+    });
+    expect(badAnchor.structured.error).toBe("anchor_unknown");
+    const badThread = await call("replyThread", {
+      jobDir: dir, threadId: "thread-999", body: "x",
+    });
+    expect(badThread.structured.error).toBe("thread_not_found");
+    const emptyBody = await call("createThread", {
+      jobDir: dir, anchorId: "part/Widget", body: "   ",
+    });
+    expect(emptyBody.structured.error).toBe("thread_body_required");
+    const again = await call("resolveThread", {
+      jobDir: dir, threadId, resolved: true,
+    });
+    expect(again.structured.error).toBe("thread_already_resolved");
+    const after = await call("listThreads", { jobDir: dir });
+    expect(after.structured.threads).toHaveLength(1);
+    expect(after.structured.threads[0].messages).toHaveLength(2);
+  });
+
+  test("openJob by dir and by home job id binds the session default job", async () => {
+    const { call } = await session();
+    const dir = syntheticJobDir();
+
+    // No job named and none open: usage_error naming openJob.
+    const unbound = await call("listThreads", {});
+    expect(unbound.structured.error).toBe("usage_error");
+    expect(unbound.structured.message).toContain("openJob");
+
+    const opened = await call("openJob", { jobDir: dir });
+    expect(opened.isError).toBe(false);
+    expect(opened.structured.job_id).toBe("synthetic");
+    expect(opened.structured.job_dir).toBe(dir);
+    expect(opened.structured.anchors).toBeGreaterThan(0);
+
+    // Session default: jobDir now optional for collab tools.
+    const threads = await call("listThreads", {});
+    expect(threads.isError).toBe(false);
+    expect(threads.structured.job_dir).toBe(dir);
+
+    // By id under <MLDXF_HOME>/jobs; traversal refused by name.
+    const home = mkdtempSync(join(tmpdir(), "camwise-mcp-home-"));
+    const jobHome = join(home, "jobs", "synthetic");
+    mkdirSync(jobHome, { recursive: true });
+    cpSync(join(dir, "job.json"), join(jobHome, "job.json"));
+    const prior = process.env.MLDXF_HOME;
+    process.env.MLDXF_HOME = home;
+    try {
+      const byId = await call("openJob", { jobId: "synthetic" });
+      expect(byId.isError).toBe(false);
+      expect(byId.structured.job_dir).toBe(jobHome);
+      expect(byId.structured.panel_hash).toBe("#job=synthetic");
+      const traversal = await call("openJob", { jobId: "../synthetic" });
+      expect(traversal.isError).toBe(true);
+      expect(["usage_error", "job_not_found"])
+        .toContain(traversal.structured.error);
+      const missing = await call("openJob", { jobId: "nope" });
+      expect(missing.structured.error).toBe("job_not_found");
+    } finally {
+      if (prior === undefined) delete process.env.MLDXF_HOME;
+      else process.env.MLDXF_HOME = prior;
+    }
+  });
+
+  test("simVerify is confirm-tier; unconfirmed writes nothing", async () => {
+    const { call } = await session();
+    const dir = syntheticJobDir();
+    const unconfirmed = await call("simVerify", { jobDir: dir });
+    expect(unconfirmed.structured.error).toBe("confirmation_required");
+    expect(existsSync(join(dir, "sim"))).toBe(false);
+  });
+
+  // Bench legs: fixture copied in read-only for proof, absent
+  // = named skip. Container verdict must match the CLI
+  // sim --verify adjudication (pass/expected_extra, gouge and
+  // stock named per part); machined's known stock_extra must
+  // report by name, never green.
+  const REPO = join(import.meta.dir, "..", "..");
+  const bench = (name: string) =>
+    join(REPO, "docs-v4", "bench", "runs", "jobs", name);
+  const haveBench = (name: string) =>
+    existsSync(join(bench(name), "job.json"));
+
+  async function simVerifyBench(name: string) {
+    const scratch = process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch");
+    mkdirSync(scratch, { recursive: true });
+    const dir = mkdtempSync(join(scratch, `mcptools-${name}-`));
+    cpSync(bench(name), dir, {
+      recursive: true,
+      filter: (src) => !src.startsWith(join(bench(name), "sim")),
+    });
+    const stateDir = mkdtempSync(join(scratch, "mcptools-state-"));
+    const priorState = process.env.CAMWISE_AGENT_STATE_DIR;
+    const priorHome = process.env.MLDXF_HOME;
+    process.env.CAMWISE_AGENT_STATE_DIR = stateDir;
+    const benchHome = join(bench(name), "..", "..", "home");
+    if (existsSync(benchHome)) process.env.MLDXF_HOME = benchHome;
+    const approvals = join(stateDir, "agent-approvals");
+    const timer = setInterval(() => {
+      let names: string[] = [];
+      try { names = readdirSync(approvals); } catch { return; }
+      for (const n of names) {
+        if (!n.endsWith(".request.json")) continue;
+        try {
+          const req = JSON.parse(readFileSync(join(approvals, n), "utf-8"));
+          const decision = join(approvals, `${req.id}.decision.json`);
+          if (!existsSync(decision)) {
+            writeFileSync(decision, JSON.stringify({
+              id: req.id, decision: "approve", binding: req.binding,
+              tool: req.tool, session_id: req.session_id,
+              decided_at: new Date().toISOString(), decided_by: "panel",
+            }) + "\n");
+          }
+        } catch { /* mid-write; next tick */ }
+      }
+    }, 100);
+    try {
+      const { call } = await session();
+      return await call("simVerify", { jobDir: dir, confirm: true });
+    } finally {
+      clearInterval(timer);
+      if (priorState === undefined) delete process.env.CAMWISE_AGENT_STATE_DIR;
+      else process.env.CAMWISE_AGENT_STATE_DIR = priorState;
+      if (priorHome === undefined) delete process.env.MLDXF_HOME;
+      else process.env.MLDXF_HOME = priorHome;
+    }
+  }
+
+  test.skipIf(!haveBench("container"))(
+    "simVerify bench container: named stock/gouge verdicts, not schema-only",
+    async () => {
+      const out = await simVerifyBench("container");
+      expect(out.isError).toBe(false);
+      expect(["pass", "expected_extra"]).toContain(out.structured.verdict);
+      expect(out.structured.stock.verdict).toBe(out.structured.verdict);
+      expect(out.structured.stock.parts.length).toBeGreaterThan(0);
+      for (const part of out.structured.stock.parts) {
+        expect(part.error).toBeNull();
+        expect(typeof part.oopsie_volume_mm3).toBe("number");
+        expect(typeof part.extra_volume_mm3).toBe("number");
+      }
+      expect(out.structured.sim.fingerprint).toBe(true);
+    },
+    600_000,
+  );
+
+  test.skipIf(!haveBench("machined"))(
+    "simVerify bench machined hostile: known stock_extra named, not green",
+    async () => {
+      const out = await simVerifyBench("machined");
+      expect(out.isError).toBe(true);
+      expect(out.structured.error).toBe("stock_extra");
+    },
+    600_000,
+  );
 });

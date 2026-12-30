@@ -29,8 +29,13 @@ describe("stage registry + confirmation ladder", () => {
     expect(Object.keys(CONFIRMATION_LADDER).sort()).toEqual(
       [...STAGE_TOOLS.map((t) => t.name),
         "pageState", "pageNavigate", "pageSetField", "pageTrigger",
-        "highlight"].sort(),
+        "highlight",
+        "openJob", "listAnchors", "listThreads", "createThread",
+        "replyThread", "resolveThread", "simVerify"].sort(),
     );
+    expect(CONFIRMATION_LADDER["simVerify"]).toBe("confirm");
+    expect(CONFIRMATION_LADDER["createThread"]).toBe("auto");
+    expect(CONFIRMATION_LADDER["validateJob"]).toBe("auto");
     expect(CONFIRMATION_LADDER["pageState"]).toBe("auto");
     expect(CONFIRMATION_LADDER["pageNavigate"]).toBe("auto");
     expect(CONFIRMATION_LADDER["pageSetField"]).toBe("confirm");
